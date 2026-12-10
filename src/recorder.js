@@ -156,7 +156,7 @@ export function createRecorder(audio) {
   return {
     /** MediaRecorder exists and the audio graph is live; checked at call time. */
     get supported() {
-      return typeof globalThis.MediaRecorder === 'function';
+      return hasApi();
     },
     start,
     stop,

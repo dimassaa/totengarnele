@@ -107,8 +107,11 @@ async function boot() {
   const storedSeed = store.read('seed', null);
   const storedOrder = store.read('order', null);
   const storedTrack = store.read('track', null);
+  const storedVolume = store.read('volume', 72);
   const settings = {
-    volume: clamp(Number(store.read('volume', 72)) || 0, 0, 100),
+    // JSON-valid junk (`null`, `"x"`, `{}`) must fall back to the default, not
+    // silence the club through Number(...) || 0.
+    volume: clamp(typeof storedVolume === 'number' && Number.isFinite(storedVolume) ? storedVolume : 72, 0, 100),
     auto: store.read('auto', true) !== false,
     shuffle: store.read('shuffle', false) === true,
     calm: store.read('calm', false) === true,
@@ -201,8 +204,12 @@ async function boot() {
   function setShuffle(on, announce = true) {
     settings.shuffle = !!on;
     if (settings.shuffle) {
-      const isNatural = validOrder(settings.order) && settings.order.every((n, i) => n === i);
-      if (!validOrder(settings.order) || isNatural) settings.order = shuffleFromSeed(settings.seed);
+      // Enabling always draws a new order. A valid order can come from a set
+      // link with `shuffle` off, and reusing it made the toast lie. The order
+      // gets its own salt: `settings.seed` stays the engine's seed, so a share
+      // link replays the same micro-variation instead of resetting the RNG
+      // mid-set after every shuffle press.
+      settings.order = shuffleFromSeed(randomSeed());
     } else {
       settings.order = NATURAL_ORDER.slice();
     }
@@ -523,11 +530,21 @@ async function boot() {
     scene.draw(live);
     const t1 = performance.now();
     const fx = effects.update(now, live);
-    // B's half of the calm contract: zero the post-FX strobe and shake.
+    // B's half of the calm contract: the stage goes quiet, but drinks write
+    // full-screen uniforms too. Freeze every channel that can pulse the whole
+    // frame (luminance, tear, chromatic split, strobe, shake) and keep only the
+    // static grade/tint, otherwise CALM still flashes through a drink.
     if (live.calm) {
       fx.strobe = 0;
       fx.shakeX = 0;
       fx.shakeY = 0;
+      fx.bright = 1;
+      fx.contrast = 1;
+      fx.rgb = 0;
+      fx.slice = 0;
+      // Glitch's pixel amount oscillates with the slice burst; cap it so the
+      // grid stays in a low, subtle band instead of a full-strength pulse.
+      fx.pixel = Math.min(fx.pixel, 0.25);
     }
     if (audio.ready) audio.setDrinkFx(effects.active.map((a) => a.drink.id));
     if (post) post.render(sceneCanvas, fx);
@@ -556,19 +573,24 @@ async function boot() {
         ui.update(live, effects, now);
         lastUi = now;
       }
+      // The track write has to happen even while paused: next/prev and the DJ
+      // click select immediately. Only the toasts and the guest-DJ count are
+      // play-time events, so pausing and browsing cannot fake a guest slot.
+      if (live.playing && trackNumber === 0) trackNumber = 1; // entry track is #1
       if (live.trackIndex !== lastTrackToast) {
-        // Ordinal of the track that just started: the entry track is #1, so
-        // the guest slot lands on #5, #10, ... exactly.
-        trackNumber += 1;
-        if (lastTrackToast >= 0) {
-          ui.toast(`на сцене <b>${live.track.title}</b> · ${live.track.genre}`, 3000);
-        }
+        const firstSeen = lastTrackToast < 0;
         lastTrackToast = live.trackIndex;
         store.write('track', live.trackIndex);
         updateNextUp();
-        if (trackNumber % 5 === 0) {
-          const alias = GUEST_DJS[(trackNumber / 5 - 1) % GUEST_DJS.length];
-          ui.toast(`GUEST DJ: <b>${alias}</b>`, 3000);
+        if (live.playing) {
+          if (!firstSeen) {
+            trackNumber += 1;
+            ui.toast(`на сцене <b>${live.track.title}</b> · ${live.track.genre}`, 3000);
+          }
+          if (trackNumber % 5 === 0) {
+            const alias = GUEST_DJS[(trackNumber / 5 - 1) % GUEST_DJS.length];
+            ui.toast(`GUEST DJ: <b>${alias}</b>`, 3000);
+          }
         }
       }
 

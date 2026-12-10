@@ -222,6 +222,7 @@ export function createUI(handlers) {
     else if (k === 'h') toggleUI();
     else if (k === 'm') toggleMute();
     else if (k === '?' || (e.key === '/' && e.shiftKey)) toggleHelp();
+    else if (k === 'x') handlers.onCalm(true);
     else if (k === 'f') {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.();
