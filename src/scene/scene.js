@@ -9,6 +9,13 @@ import { makeBigShrimp, makeShadow, SHRIMP_COLORS } from './shrimp.js';import { 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+// Pyro pool size. Fixed at construction so a burst never allocates mid-frame.
+const PYRO_MAX = 240;
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -50,6 +57,11 @@ export class ClubScene {
     this.hoverDJ = false;
     this.energy = 0.8;
     this.dropFlash = 0;
+    this._prevFlash = 0;
+    // Set every frame by main (B): clock time of day and the calm/panic mode.
+    // nightPhase 0 = 03:12 (deep night), 1 = 07:00 (dawn).
+    this.nightPhase = 0.12;
+    this.calm = false;
     this.surfers = [
       { p: 0.1, y: 0.5, speed: 0.045, color: 3, phase: 0.2 },
       { p: 0.62, y: 0.47, speed: -0.036, color: 8, phase: 0.7 },
@@ -57,6 +69,7 @@ export class ClubScene {
     this.beatHistory = [];
     this._lastKick = 0;
     this.setupLED();
+    this.setupPyro();
   }
 
   setupLED() {
@@ -65,6 +78,26 @@ export class ClubScene {
     this.led.height = 132;
     this.ledCtx = this.led.getContext('2d');
     this.ledCtx.imageSmoothingEnabled = false;
+  }
+
+  /**
+   * Three stage jets (two pyro, one CO2). Particle objects are preallocated and
+   * reused, so a burst allocates nothing and can never exceed PYRO_MAX.
+   */
+  setupPyro() {
+    this.pyro = Array.from({ length: PYRO_MAX }, () => ({
+      alive: false, x: 0, y: 0, vx: 0, vy: 0, grav: 0,
+      life: 0, max: 1, size: 1, hot: 0, co2: false,
+    }));
+    this.pyroCursor = 0;
+    this.pyroBurst = 0;      // remaining emission window, seconds
+    this.pyroEmit = 0;       // fractional particle accumulator
+    this.pyroCooldown = 0;   // guards double triggers on the same drop
+    this.pyroJets = [
+      { xf: 0.34, co2: false },
+      { xf: 0.5, co2: true },
+      { xf: 0.66, co2: false },
+    ];
   }
 
   resize(cssW, cssH, dpr) {
@@ -86,7 +119,7 @@ export class ClubScene {
     this.ledMode = LED_MODES[index % LED_MODES.length];
     this.djPalette = PAL_COLOR[track.palette] ?? 9;
     this.djSprites = null;
-    this.spawnConfetti(60);
+    if (!this.calm) this.spawnConfetti(60);
   }
 
   ensureDJ() {
@@ -205,16 +238,36 @@ export class ClubScene {
   update(dt, state) {
     this.time += dt;
     const sec = state.section.name;
+    // External dropFlash jumps (drink click, section change) land between
+    // frames; compare against the value left at the end of the previous one.
+    const flashSpike = this.dropFlash - this._prevFlash > 0.25;
+
+    // Calm kills confetti and the canvas white flash on the spot; the crowd,
+    // LED wall and bar keep animating because they are not effects.
+    if (this.calm) {
+      this.dropFlash = 0;
+      if (this.confetti.length) this.confetti.length = 0;
+      this.stopPyro();
+    }
+
     if (sec !== this.lastSection) {
       this.lastSection = sec;
       this.sectionAge = 0;
-      if (sec === 'drop' || sec === 'drop2') {
+      if ((sec === 'drop' || sec === 'drop2') && !this.calm) {
         this.dropFlash = 1;
         this.spawnConfetti(240);
+        this.triggerPyro();
       }
     }
     this.sectionAge += dt;
+
+    // A dropFlash spike that did not come from the section change still
+    // counts as a drop for the jets.
+    if (flashSpike) this.triggerPyro();
+
     this.dropFlash = Math.max(0, this.dropFlash - dt * 1.6);
+    this._prevFlash = this.dropFlash;
+    this.updatePyro(dt);
 
     // confetti
     for (let i = this.confetti.length - 1; i >= 0; i--) {
@@ -251,6 +304,97 @@ export class ClubScene {
     }
   }
 
+  // =====================================================================
+  // pyro / CO2 jets
+  // =====================================================================
+
+  triggerPyro() {
+    if (this.calm || this.pyroCooldown > 0) return;
+    this.pyroCooldown = 3.2;
+    this.pyroBurst = 0.75;
+  }
+
+  stopPyro() {
+    this.pyroBurst = 0;
+    this.pyroCooldown = 0;
+    for (const p of this.pyro) p.alive = false;
+  }
+
+  emitPyro(jet) {
+    // Round-robin over the pool. If every slot is live, nothing is emitted:
+    // the pool is a hard cap at PYRO_MAX, not a growing array.
+    let slot = -1;
+    for (let i = 0; i < this.pyro.length; i++) {
+      const idx = (this.pyroCursor + i) % this.pyro.length;
+      if (!this.pyro[idx].alive) { slot = idx; break; }
+    }
+    if (slot < 0) return;
+    this.pyroCursor = (slot + 1) % this.pyro.length;
+
+    const { W, H } = this;
+    const p = this.pyro[slot];
+    const co2 = jet.co2;
+    p.alive = true;
+    p.co2 = co2;
+    p.x = W * jet.xf + (Math.random() - 0.5) * H * 0.012;
+    p.y = H * 0.63 + (Math.random() - 0.5) * H * 0.006;
+    p.vx = (Math.random() - 0.5) * W * 0.06;
+    p.vy = -H * (0.42 + Math.random() * 0.55) * (co2 ? 0.55 : 1);
+    // Fire decelerates and falls; CO2 is heavy and sinks back to the stage.
+    p.grav = H * (co2 ? 0.06 : 0.55);
+    p.life = 0.55 + Math.random() * 0.7;
+    p.max = p.life;
+    p.size = co2 ? 4 + Math.random() * 7 : 2 + Math.random() * 4;
+    p.hot = Math.random();
+  }
+
+  updatePyro(dt) {
+    this.pyroCooldown = Math.max(0, this.pyroCooldown - dt);
+    if (this.pyroBurst > 0) {
+      this.pyroBurst = Math.max(0, this.pyroBurst - dt);
+      this.pyroEmit += dt * 210;
+      const n = Math.floor(this.pyroEmit);
+      this.pyroEmit -= n;
+      for (let i = 0; i < n; i++) this.emitPyro(this.pyroJets[i % this.pyroJets.length]);
+    }
+    const drag = 1 - Math.min(0.6, 1.4 * dt);
+    for (const p of this.pyro) {
+      if (!p.alive) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.alive = false; continue; }
+      p.vy += p.grav * dt;
+      p.vx *= drag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+
+  drawPyro(g) {
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (const p of this.pyro) {
+      if (!p.alive) continue;
+      const k = clamp(p.life / p.max, 0, 1);
+      if (p.co2) {
+        g.fillStyle = `rgba(150,205,255,${(0.30 * k).toFixed(3)})`;
+        g.beginPath();
+        g.arc(p.x, p.y, p.size * (0.6 + k * 0.7), 0, TAU);
+        g.fill();
+      } else {
+        // White-hot at birth, orange, then red as the spark cools; `hot` adds
+        // per-particle variance so the column is not one flat colour.
+        const f = clamp(1 - k + p.hot * 0.15, 0, 1);
+        const gr = Math.round(238 - f * 170);
+        const bl = Math.round(160 - f * 145);
+        g.fillStyle = `rgba(255,${gr},${bl},${(0.55 * k).toFixed(3)})`;
+        g.beginPath();
+        g.arc(p.x, p.y, p.size * (0.45 + k * 0.55), 0, TAU);
+        g.fill();
+      }
+    }
+    g.restore();
+  }
+
   draw(state) {
     const g = this.g;
     const { W, H } = this;
@@ -263,7 +407,7 @@ export class ClubScene {
     g.clearRect(0, 0, W, H);
     g.save();
 
-    const shake = pulse * heat * 3.2;
+    const shake = pulse * heat * 3.2 * (this.calm ? 0.3 : 1);
     const driftX = Math.sin(t * 0.11) * W * 0.004;
     const driftY = Math.cos(t * 0.085) * H * 0.003;
     const sx = (Math.random() - 0.5) * shake;
@@ -273,6 +417,7 @@ export class ClubScene {
     g.translate(-W / 2, -H / 2);
 
     this.drawRoom(g, pal, t, state);
+    this.drawDawn(g, t);
     this.drawLED(g, pal, state, pulse);
     this.drawLights(g, pal, state, pulse);
     this.drawDJ(g, pal, state, pulse, t);
@@ -280,10 +425,13 @@ export class ClubScene {
     this.drawBar(g, pal, state, pulse, t);
     this.drawSpeakers(g, pal, pulse, t);
     this.drawLasers(g, pal, state, pulse, t, heat);
+    this.drawPyro(g);
     this.drawParticles(g, pal, pulse);
     this.drawForeground(g, pal, t, pulse);
 
     g.restore();
+
+    this.drawGrade(g);
 
     // atmospheric grade on top of the scene
     const vig = g.createRadialGradient(W * 0.5, H * 0.46, H * 0.18, W * 0.5, H * 0.46, Math.max(W, H) * 0.75);
@@ -292,9 +440,89 @@ export class ClubScene {
     g.fillStyle = vig;
     g.fillRect(0, 0, W, H);
 
-    if (this.dropFlash > 0) {
+    if (this.dropFlash > 0 && !this.calm) {
       g.fillStyle = `rgba(255,255,255,${this.dropFlash * 0.18})`;
       g.fillRect(0, 0, W, H);
+    }
+  }
+
+  // =====================================================================
+  // time of day
+  // =====================================================================
+
+  /** Room-scoped light: cool night wash, then sunrise through the exit wall. */
+  drawDawn(g, t) {
+    const { W, H } = this;
+    const phase = clamp(this.nightPhase ?? 0.12, 0, 1);
+    const cool = 1 - smoothstep(0, 0.5, phase);
+    const warm = smoothstep(0.3, 1, phase);
+
+    if (cool > 0.01) {
+      const grd = g.createLinearGradient(0, 0, 0, H * 0.8);
+      grd.addColorStop(0, `rgba(18,32,66,${(0.10 * cool).toFixed(3)})`);
+      grd.addColorStop(1, `rgba(4,8,20,${(0.04 * cool).toFixed(3)})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H * 0.8);
+    }
+
+    if (warm < 0.01) return;
+
+    // The exit sits on the right wall; dawn comes through it.
+    const ex = W * 0.856;
+    const ey = H * 0.32;
+    const shimmer = 1 + Math.sin(t * 0.4) * 0.04;
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+
+    const glow = g.createRadialGradient(ex, ey, 6, ex, ey, W * 0.42);
+    glow.addColorStop(0, `rgba(255,178,96,${(0.30 * warm * shimmer).toFixed(3)})`);
+    glow.addColorStop(0.35, `rgba(255,132,58,${(0.12 * warm).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = glow;
+    g.fillRect(W * 0.42, 0, W * 0.58, H * 0.8);
+
+    const beam = g.createLinearGradient(ex, ey, ex - W * 0.24, H * 0.64);
+    beam.addColorStop(0, `rgba(255,196,120,${(0.20 * warm * shimmer).toFixed(3)})`);
+    beam.addColorStop(0.55, `rgba(255,138,62,${(0.07 * warm).toFixed(3)})`);
+    beam.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = beam;
+    g.beginPath();
+    g.moveTo(ex - 22, ey + 9);
+    g.lineTo(ex + 20, ey + 9);
+    g.lineTo(ex - W * 0.06, H * 0.66);
+    g.lineTo(ex - W * 0.42, H * 0.66);
+    g.closePath();
+    g.fill();
+
+    const pool = g.createRadialGradient(ex - W * 0.24, H * 0.62, 8, ex - W * 0.24, H * 0.62, W * 0.22);
+    pool.addColorStop(0, `rgba(255,168,92,${(0.12 * warm).toFixed(3)})`);
+    pool.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = pool;
+    g.fillRect(ex - W * 0.5, H * 0.46, W * 0.52, H * 0.3);
+
+    g.restore();
+  }
+
+  /** Screen-space grade: night is darker, dawn lifts the top-right corner. */
+  drawGrade(g) {
+    const { W, H } = this;
+    const phase = clamp(this.nightPhase ?? 0.12, 0, 1);
+    const night = 1 - smoothstep(0, 0.6, phase);
+    const warm = smoothstep(0.35, 1, phase);
+
+    if (night > 0.01) {
+      g.fillStyle = `rgba(0,0,0,${(0.10 * night).toFixed(3)})`;
+      g.fillRect(0, 0, W, H);
+    }
+    if (warm > 0.01) {
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      const lift = g.createLinearGradient(W * 0.2, 0, W, H * 0.55);
+      lift.addColorStop(0, `rgba(255,140,70,${(0.02 * warm).toFixed(3)})`);
+      lift.addColorStop(1, `rgba(255,198,130,${(0.07 * warm).toFixed(3)})`);
+      g.fillStyle = lift;
+      g.fillRect(0, 0, W, H);
+      g.restore();
     }
   }
 
@@ -1224,6 +1452,7 @@ export class ClubScene {
 
   drawLasers(g, pal, state, pulse, t, heat) {
     const { W, H } = this;
+    if (this.calm) return;
     if (heat < 0.45 && state.section.name === 'break') return;
     g.save();
     g.globalCompositeOperation = 'lighter';
