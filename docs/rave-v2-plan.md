@@ -1,121 +1,125 @@
-# Rave v2 — plan
+# Rave v2 — plan (rev 3)
 
-Owner request: implement items 1–6 from the previous review, excluding the tutorial and phone layout. Explicitly asked for parallel subagents and the `subagent-orchestration` skill.
+Owner: implement items 1–6 minus tutorial/mobile, plus git, 4 new drinks, and a secret button that removes the 3-drink cap. Parallel subagents via `subagent-orchestration`.
 
-## Rulings (recorded up front)
+## Rulings
 
-- **R1 — no git.** The workspace is not a git repository and AGENTS.md forbids initializing one unless asked. The owner asked for orchestration, not commits. Therefore: no branches, no worktrees, no commits. Isolation comes from **disjoint file ownership** plus a base snapshot at `/tmp/rave-v2-base` for diffs. The "one task, one commit" rule is N/A; this is recorded in the ledger and the final report.
-- **R2 — no test framework.** The project has none. The owner explicitly asked for tests (item 6). Use Node's built-in `node:test` runner with `npm test`; no third-party dependency. This is an owner-approved exception to the skill's NEEDS_CONTEXT rule.
-- **R3 — no model pin.** The user did not pin a model. The harness instruction says not to set a model unless asked, so subagents inherit the session model (`opencode-go/deepseek-v4.1-flash`). Recorded; no silent upgrade.
-- **R4 — item 5 scope.** Implement: mixtape recorder, seed/share link, night progression, guest-DJ markers. **Second room is deferred** — it is a multi-day scene/audio feature, not a slice. Recorded in IMPROVEMENTS.md.
-- **R5 — item 6 scope.** Implement AudioWorklet clock, Node tests, PWA/offline. Sprite atlas is deferred (same pixels, only fewer canvas objects; not user-visible). Recorded.
-- **R6 — no reference listening.** The controller cannot hear. The kick complaint is the primary evidence; acceptance includes measurable click/body ratios and a kick-solo debug API, not a subjective claim.
-- **R7 — parallel tasks.** A1/A2 are sequential (same files). B/C/D run in parallel with A1; A2 runs after A1 review. Reviews are read-only and run per task.
+- **R1 — git.** Base `a815e44` on `main`; integration `rave-v2`. **Commit the plan first**, then create sibling worktrees (`/home/dimass/opencode/57-a1`, `-b`, `-c`, `-d`, `-e1`, `-a2a`, `-a2b`, `-e2`) from `rave-v2`. Worktrees have no `node_modules`; implementers use only `node --check` / `node --test`; the controller builds, browser-tests, merges into `rave-v2`. No push; no merge to `main` without explicit approval. One commit per task on its branch, fix commits on the same branch, one integration docs commit. Briefs/plan paths are absolute in dispatches; reports live in the main `.agent-scratch` (scratch by design).
+- **R2 — tests:** Node built-in `node:test`, no dependency.
+- **R3 — models:** no pin; subagents inherit the session model.
+- **R4 — item 5:** mixtape, seed/share, night, guest-DJ markers. Second room deferred.
+- **R5 — item 6:** worklet, tests, PWA. Sprite atlas deferred.
+- **R6 — no listening:** kick acceptance uses numeric thresholds + owner solo A/B.
+- **R7 — parallel plan:** A1, B, C, D, E1 in parallel from `rave-v2`. A2a after A1 merge; A2b after A2a; E2 after A2b + E1. B's 12-card/secret acceptance is re-checked by the controller **after E1 merge** (B guards); shuffle/seed after A2b.
+- **R8 — bar:** 4 drinks (total 12), hidden button removes max-3; cooldowns remain. Split: E1 = drinks + manager; E2 = engine audio coupling.
+- **R9 — no mobile/tutorial.**
+- **R10 — docs:** one controller docs commit at integration updates README (12 drinks, keys, unlimited) and IMPROVEMENTS (deferrals/risks).
 
-## User feedback (binding)
+## User feedback
 
 > удар жестковат, как будто кто то постоянно глухо стучит по чему то
 
-Diagnosis from the current code: the kick is a long synth body plus a **sample layer low-passed at 2.8 kHz and played on every beat**, with a soft click, full-band ducking, a 4 ms compressor attack and master tape saturation. The result is a repeated low-mid thud with no beater. The fix must be click-forward, shorter, tuned, and must stop the bass from masking 60–120 Hz.
+Both dull and harsh. Review findings folded in.
 
 ## Tasks
 
-### A1 — Kick redesign + production mix (items 1, 3)
+### A1 — Kick + mix
 
-Files owned: `src/audio/engine.js`, `src/audio/tracks.js`, `src/audio/samples.js`, `public/samples/*` if a new slice is needed.
+Files: `src/audio/engine.js`, `tracks.js`, `samples.js`, `public/samples/*`.
 
-Required behavior:
-1. The kick has an audible beater: a **short high-passed transient** (2.5–6 kHz, 3–8 ms) plus a fast pitch envelope. The body decays in **≤0.32 s**. No sample tail longer than 0.35 s.
-2. The sample layer is **sub-only**: low-pass ≈120–160 Hz, gain ≈0.2–0.3, so it adds weight and no dull midrange. A second high-passed slice of the same sample may provide the beater.
-3. The kick fundamental is tuned to the track: derive a per-track `kickHz` from the root (document the mapping), and pitch the sample via playbackRate. Two variants (normal/accent) alternate by bar or step.
-4. Master chain: compressor attack **≥10 ms** (let the transient through), tape drive **≤1.08**, limiter unchanged.
-5. **Sidechain low-shelf** on the music bus: −4…−6 dB at ≈110 Hz ramping back in ≈0.1 s on every kick. Reduce the full-band duck floor to ≥0.55.
-6. **Kick rumble**: a low-gain kick → low-pass ≈180 Hz → short reverb return, sidechained/level-safe. It must not add mud; the controller measures and may ask to cut it.
-7. **Round-robin**: hats/claps/perc vary by at least gain and playback rate deterministically per step; the same sample must not repeat identically every bar. Add a second hat sample if the bank already has one.
-8. Add `audio.setSoloKick(on)` debug API (kick + nothing else) for A/B listening by the owner.
-9. Keep the sample licensing and fallback intact. No UI/scene edits.
+1. Click band-pass ≈2–6 kHz, 3–8 ms, peak **−3…−6 dB relative to body peak** (not parity), no >7 kHz harshness.
+2. Body: pitch sweep **≤2.5×** fundamental over ≤60 ms; second triangle ≤0.12 gain and/or HP; body drive **≤4**; decay ≤0.32 s. **150–400 Hz band energy ≤ body-band energy −6 dB** in a solo capture (numeric acceptance).
+3. Sample sub layer LP 120–160 Hz, gain 0.2–0.3, max 0.30 s. Add `baseHz` to the bank meta (measured `kick909≈38.5 Hz`, `kick808≈50.0 Hz`) and tune via playbackRate; no invented rates. A high-passed 25–30 ms slice may be the beater.
+4. Tuning: use the existing per-track `kickStyle.pitch` 38–50 Hz; document mapping; do not force 45–70.
+5. Master: remove/bypass master tape (1.18→1.08 is a no-op); compressor attack ≥10 ms; if the beater pumps the 1 ms limiter, lower the kick send/threshold; solo peak ≤−3 dBFS.
+6. Sidechain low-shelf ≈110 Hz −4…−6 dB, back in ≈0.1 s; full-band duck floor ≥0.55.
+7. Rumble only via a dedicated LP 180 Hz reverb/return that bypasses `revHP` and `duck`; low gain or omit.
+8. Claps/toms round-robin by gain/rate per bar; hats already random.
+9. `setSoloKick(on)` mutes `bedGain`, music/returns and restores exactly.
+10. Keep fallback/arrangement/drinks.
 
-Acceptance: production build; captured kick has clear >2 kHz transient energy, fundamental in 45–70 Hz, no clipping; `setSoloKick` works.
+### A2a — Gap, release, transition
 
-### A2 — Arrangement, hooks, transitions, seed/order, AudioWorklet (items 2, 6a)
+Files: `src/audio/engine.js`, `tracks.js`.
 
-Files owned: `src/audio/engine.js`, `src/audio/tracks.js`, new `src/audio/arrange.js` (optional), `src/audio/clock-worklet.js` or `public/`, `public/`.
+1. **Pre-drop 1/8 gap** must silence both the music bus **and the kick bus** (gabber/breakbeat have step-15 kicks). Add a kick gate or skip those steps; fill ends before it; impact lands in the gap.
+2. **Release**: bars 5–6 of first drop (index 4–5) = kick/hats/clap only; no bass/acid/lead; section stays `drop`.
+3. **Transition lives in `applyTrack()`** (the shared seam for auto-advance, `select`, next/prev), not in `next()`: last outro bar opens the filter + delay/reverb tail; new intro gets the impact. `next()` only chooses the index.
+4. No UI.
 
-Required behavior:
-1. **Pre-drop**: last bar of build has a snare roll and a **1/8-note gap** before the drop; the drop impact lands in the gap. Use a master/kick gate or pattern, do not rely on luck.
-2. **Release**: bars 4–5 of the first drop are lighter (kick + hats + clap, no bass/acid; or a filter) so the drop breathes. State stays `drop`; the UI does not change.
-3. **DJ transition**: on auto-advance, the last 1–2 beats of the outro open the section filter, throw the delay, and cut to the new intro with the impact; no unprocessed hard cut.
-4. **Hooks**: every track gets a `hook` pattern (4–16 steps) and a distinctive voice (detuned saw / hoover-ish formant / pluck / rave stab). It plays in drop2 (and optionally the break). The hook must be audible and track-specific.
-5. **Variation**: seeded micro-timing (±2–4 ms) on hats/perc, ghost claps, and per-bar fill variation. Keep the existing acid mutation.
-6. **Seed/order API** for the UI: `audio.setSeed(n)`, `audio.getSeed()`, `audio.setOrder(indices)`, `audio.getOrder()`, `audio.getSetState()` returning `{seed, order, trackIndex}`. Auto-advance uses the order; the RNG is seeded so acid/hat variation is reproducible.
-7. **AudioWorklet clock**: a minimal processor posts ticks from the audio thread; the engine uses it when available, falls back to `setInterval`. Background playback must still work. No new dependencies.
-8. Update `tracks.js` with hooks/arrangement tweaks; keep all existing exports.
+### A2b — Hooks, variation, seed/order, worklet
 
-Acceptance: build; a captured build→drop shows a measurable gap and impact; `setSeed` reproduces acid notes after the same number of mutations; worklet loads in Chrome; fallback works when disabled.
+Files: `src/audio/engine.js`, `tracks.js`, `public/clock-worklet.js`.
 
-### B — UX + retention (item 4, 5 UI)
+1. 13 hooks, **16-char** patterns, distinct voice, nonzero gain, play in drop2, differ from lead.
+2. Seeded micro-timing ±2–4 ms (kick on grid), ghost claps, per-bar fills; keep acid mutation.
+3. Order API: `order` is an array of **TRACKS indices**; `select(i)` takes a TRACKS index; manual select **syncs the cursor** to that track's position; next/prev/auto-advance walk the order and **wrap**; invalid `setOrder` returns false, no corruption. `setSeed/getSeed/getOrder/getSetState`. `?track=` is a TRACKS index (parsed by B).
+4. Worklet `public/clock-worklet.js` posts every **1024 frames**; `?noworklet`/`audio.useWorklet=false` fallback; no double-drive.
+5. No UI; no URL parsing (B).
 
-Files owned: `src/ui.js`, `src/main.js`, `index.html`, `src/style.css`, new `src/recorder.js`.
+### B — UX, bar UI, secret, retention
 
-Required behavior:
-1. **Shuffle / queue / next-up**: deck toggle for shuffle; the next 1–2 tracks visible; uses `audio.setOrder` when available, otherwise sequential. Persists.
-2. **Persistence**: volume, track, auto, shuffle, reduced-flash in `localStorage`; restore after enter.
-3. **Reduced flashes / panic**: a visible toggle (help/status) sets `scene.calm = true` and a `calm` class; suppress section flash/strobes/lasers/pyro (C reads the flag). A one-click "PANIC" action. Not a tutorial.
-4. **Mixtape recorder**: a deck action records the master for 5 minutes via MediaRecorder (MediaStreamDestination from `audio.master`), shows elapsed time, stops and downloads `.webm` with track/time in the name. No server.
-5. **Set share**: "ПОДЕЛИТЬСЯ СЕТОМ" copies a URL with `?seed=&order=&track=`; on load applies it via A2's API (guarded). A toast confirms.
-6. **Night clock**: the club clock advances faster than real time (≈8×, ~28 min to 07:00), exposed to `scene.nightPhase` (0..1) from main; document the mapping. Update `document.title` with the current track for background tabs.
-7. **Guest DJ markers**: every ~20 min or every 5th track, show a "GUEST DJ" toast with a name; no musical change beyond the normal set.
-8. No tutorial, no mobile layout changes. Do not touch `src/audio/**` or `src/scene/**`. Add the PWA registration call to `main.js` (dynamic import of `./pwa.js`, PROD only) and the manifest link to `index.html`.
-9. Keyboard: keep existing; add `R` for record? Only if it does not conflict.
+Files: `src/ui.js`, `src/main.js`, `index.html`, `src/style.css`, `src/recorder.js`.
 
-Acceptance: headless browser: shuffle changes order; reload restores volume/track; panic kills flashes; recording produces a downloadable blob; `?seed` restores the set; title updates; no console errors.
+1. Shuffle/next-up using `audio.setOrder` when present; else manual fallback; persist.
+2. Persist volume/track/auto/shuffle/calm/unlimited/seed/order; restore after enter; invalid JSON ignored.
+3. Calm/panic: `scene.calm`, `.calm`, persist; B hides DOM `.section-flash`/`.enter-strobe` and zeroes `fx.strobe/shake`; C owns canvas.
+4. Mixtape recorder 5 min, download webm.
+5. **Parse/validate `?seed&order&track` in main** (B), apply after enter via A2b API; copy/share link.
+6. **One clock** (existing `clockSeconds`), 8×, `getNightPhase()`; main sets `scene.nightPhase`.
+7. Guest DJ toast every 5th track; document title.
+8. **12 drinks**: grid scrolls, keys 1–9/0, 11–12 click; fx stack scrolls/collapses; footer `макс. 3` vs `∞`.
+9. **Secret**: a 10–14 px **mouse-only** dot (`tabindex="-1" aria-hidden="true"`, no label/title, opacity ≈0.08, hover glow) in the bar footer; toggles `effects.setUnlimited` (guarded), persists `tg.unlimited`, toast, red `∞`. Not a normal control.
+10. PWA manifest link + guarded PROD dynamic import.
+11. No tutorial/mobile.
 
-### C — Night, pyro, calm (item 5 visuals)
+**Acceptance split:** B's code review checks UI wiring; the controller verifies 12 cards/secret/unlimited **after E1** and shuffle/seed **after A2b**.
 
-Files owned: `src/scene/scene.js`, `src/scene/postfx.js`.
+### C — Night, pyro, calm
 
-Required behavior:
-1. Read `this.nightPhase` (0..1, default 0.12) and `this.calm` (default false) each frame.
-2. **Night→dawn**: at low phase, cool/blue fog and dim; at high phase, warm sunrise light through the exit/right wall, slowly brighter; blend with the track palette. No palette rewrite.
-3. **Pyro/CO2**: 2–3 stage jets fire on drops (`dropFlash` or section change), with particles that rise/fall and fade; cap N; disabled when `calm`. No performance cliff.
-4. **Calm**: no lasers, no strobe flashes, no section white flash, reduced confetti/motion. The scene must still animate.
-5. Keep the current composition; no UI/audio edits.
+Files: `src/scene/scene.js`, `postfx.js`.
 
-Acceptance: screenshots at nightPhase 0.1 and 0.9; drop pyro visible; calm vs normal screenshot; build.
+Defaults `nightPhase`/`calm`; cool→warm dawn; 2–3 pyro jets ≤240 particles; calm suppresses lasers/canvas flash/confetti/pyro and reduces shake; crowd/LED animate. No UI/audio.
 
-### D — Tests + PWA (item 6b)
+### D — Tests + PWA
 
-Files owned: `test/**`, `package.json` (only scripts/deps), `public/manifest.webmanifest`, `public/sw.js`, `public/icon.svg`, `src/pwa.js`.
+Files: `test/**`, `package.json` (script), `public/manifest.webmanifest`, `sw.js`, `icon*`, `src/pwa.js`.
 
-Required behavior:
-1. Use Node's built-in `node:test` (R2). Add `"test": "node --test"`. Tests derive from behavior: 13 tracks, valid 16-step patterns, valid arrangements, `sectionForBar` boundaries, `degreeToMidi`, no NaN. Tests must pass on the merged tree.
-2. PWA: manifest (name, theme, icons, standalone), service worker with cache-first assets and network-first navigation, versioned cache cleanup, offline shell + samples. Register in production via `src/pwa.js` (`registerPwa()`), no dev registration.
-3. Do not touch `src/audio/**`, `src/scene/**`, `src/ui.js`, `src/main.js`, `index.html` (B owns the registration call).
-4. Provide a 192/512 icon (SVG acceptable; if not, a PNG generated locally).
+1. `node:test` invariants: 13 tracks; pattern fields length **0 or 16**; note grids 16; arrangements; `sectionForBar`; `degreeToMidi`; no NaN; tracks DOM-free; hooks if present are 16.
+2. PWA: manifest; SW versioned; **precache each URL with individual `.add().catch()`** (so `/clock-worklet.js` absent at D's branch does not fail install); runtime cache for hashed assets; navigation fallback; skip dev paths; cleanup; `registerPwa()` PROD-only.
+3. Icons 192/512 + SVG. No index/main edits.
 
-Acceptance: `npm test` green; production preview shows manifest, SW registers, offline reload works; build.
+### E1 — Drinks + unlimited manager (parallel)
 
-## Preflight: shared files / contracts
+Files: `src/scene/drinks.js` only.
 
-| Pair | Shared | Ruling |
+1. 4 new drinks (12 total), unique visual profiles from existing uniforms (suggest: fairy/absinthe, blood, glass, void); durations/cooldowns/colors distinct; no shader changes.
+2. `unlimited=false`, `setUnlimited(on)`; no eviction at 3 when on; cooldowns unchanged.
+3. **Clamp every uniform** in `update()` (including grain/hue/shakeX/Y) before enabling unlimited; strobe ≤0.2. No audio coupling (E2).
+
+### E2 — New-drink audio coupling (after A2b+E1)
+
+Files: `src/audio/engine.js`.
+
+Add `has('<new-id>')` cases in `setDrinkFx` for the four new drinks (cutoff/chorus/delay/shelf/glitch), same clamp/restore. Keep old 8. No UI/drinks edits.
+
+## Preflight
+
+| Pair | Shared | Rule |
 |---|---|---|
-| A1 ↔ A2 | audio files | Sequential; A1 review before A2 dispatch |
-| A1/A2 ↔ B | none (B only calls APIs) | Contract: `setSeed/setOrder/getSetState` optional; B guards |
-| A1/A2 ↔ C | none | C uses scene flags only |
-| B ↔ C | `scene.nightPhase`, `scene.calm` | B sets, C reads with defaults |
-| B ↔ D | `src/pwa.js` import + manifest link | D creates; B imports dynamically, no build before both done |
-| D ↔ A2 | `tracks.js` tests | Tests assert invariants, not A2's exact values; D runs no full app |
-| All ↔ controller | `dist`, dev server | Implementers do not run servers or builds; controller builds and browser-tests |
+| A1/A2a/A2b/E2 | engine.js | serial A1→A2a→A2b→E2 |
+| A1 etc ↔ E1 | drinks.js | E1 parallel; no overlap |
+| B ↔ E1 | DRINKS/setUnlimited | B guards; post-E1 controller checks |
+| B ↔ A2b | seed/order | post-A2b checks |
+| B ↔ C | scene.calm/nightPhase; DOM/CANVAS flash | split explicit |
+| B ↔ D | pwa.js/manifest | D creates, B imports/links |
+| D ↔ A2b | worklet | SW per-URL catch |
+| All | builds/servers | controller only |
 
 ## Verification
 
-- Production build (`npx vite build`) after merge.
-- `npm test`.
-- Headless Chrome: enter, kick-solo A/B, shuffle/persist/panic, recorder, set link, night screenshots, pyro, calm, console clean.
-- Captured 8 s drop: LUFS, peak, kick spectrum; compare to the base snapshot.
-- PWA: preview 4173, manifest 200, SW registers, offline reload.
-- No commits; report the absence (R1).
+Build; `npm test`; browser; kick solo thresholds; gap/release/transition; hooks/seed/order/worklet; 12 drinks/secret/unlimited on/off/persist; calm; recorder; link; night/pyro screenshots; PWA manifest/SW/offline. Final review.
 
 ## Commit list
 
-N/A — no git (R1). Deliverables are working files, a report, and the updated ledger.
+Plan commit → A1 → A2a → A2b → B → C → D → E1 → E2 → integration docs/final fixes. No main/push.
