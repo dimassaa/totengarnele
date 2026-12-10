@@ -41,7 +41,9 @@ const LAYERS = {
   build: ['kick', 'hat', 'openhat', 'clap', 'bass'],
   drop: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc'],
   break: ['pad', 'lead', 'sub'],
-  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead'],
+  // `hook` is the second melodic signature: it only enters in drop2, over the
+  // lead, so the second drop has a new element instead of a repeat.
+  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead', 'hook'],
   outro: ['kick', 'hat', 'pad'],
 };
 
@@ -121,6 +123,17 @@ export class RaveAudio {
     this._levelBuf = null;
     this._timer = null;
     this._rng = 1234567;
+    this.seed = 1234567;
+    /** Running order as TRACKS indices; null means natural sequential order. */
+    this.order = null;
+    /** Position of the current track inside `order` (kept in sync, not trusted alone). */
+    this.orderPos = -1;
+    /** Set false before init (or via `?noworklet`) to force the setInterval clock. */
+    this.useWorklet = true;
+    this._usingWorklet = false;
+    this._clockNode = null;
+    /** Seeded fill variant for the current bar; -1 outside fill bars. */
+    this._fillVariant = -1;
     this._stabIdx = 0;
     this._lastAcidNote = null;
     this.samples = new SampleBank();
@@ -394,10 +407,49 @@ export class RaveAudio {
 
     await ctx.resume();
     await this.samples.load(ctx);
+    // The worklet is the preferred clock: it runs on the audio thread, so a
+    // backgrounded tab keeps scheduling instead of relying on throttled timers.
+    await this._initClock();
     this.ready = true;
     this.applyTrack(0, true);
     this.playing = true;
     this.startClock();
+  }
+
+  /**
+   * `?noworklet` and `audio.useWorklet = false` are the two opt-outs B and the
+   * owner can use without a rebuild. The query flag lives here (not in main)
+   * because the engine is also created by tests and tools.
+   */
+  _workletAllowed() {
+    if (this.useWorklet === false) return false;
+    const search = typeof location !== 'undefined' ? location.search : '';
+    return !/[?&]noworklet(?:[=&]|$)/.test(search);
+  }
+
+  /** Try to install the 1024-frame AudioWorklet clock; false means fallback. */
+  async _initClock() {
+    if (!this._workletAllowed()) return false;
+    if (!this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
+    try {
+      const base = (import.meta.env && import.meta.env.BASE_URL) || '/';
+      await this.ctx.audioWorklet.addModule(`${base}clock-worklet.js`);
+      const node = new AudioWorkletNode(this.ctx, 'rave-clock', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
+      node.port.onmessage = () => this.tick();
+      // The worklet emits silence; a connected output guarantees it is pulled.
+      node.connect(this.ctx.destination);
+      this._clockNode = node;
+      this._usingWorklet = true;
+      return true;
+    } catch (err) {
+      console.warn('[rave] clock worklet unavailable, using timer:', err.message);
+      this._usingWorklet = false;
+      return false;
+    }
   }
 
   /**
@@ -410,17 +462,14 @@ export class RaveAudio {
   applyTrack(index, silent = false, at = 0) {
     this.trackIndex = index;
     this.track = TRACKS[index];
+    if (this.order) this.orderPos = this.order.indexOf(index);
     const beat = 60 / this.track.bpm;
     if (this.dL) {
       this.dL.delayTime.setTargetAtTime(beat * 0.75, this.ctx.currentTime, 0.05);
       this.dR.delayTime.setTargetAtTime(beat * 0.5, this.ctx.currentTime, 0.05);
     }
     this.stepDur = beat / 4;
-    this._lastAcidNote = null;
-    this.acidNotes = this.track.acid ? [...this.track.acid.notes] : null;
-    this.acidAcc = this.track.acid
-      ? (this.track.acid.acc || '.'.repeat(16)).split('').slice(0, 16)
-      : null;
+    this._resetAcid();
     if (!silent && this.playing) {
       const now = this.ctx.currentTime;
       const t = Math.max(at || now, now);
@@ -438,6 +487,7 @@ export class RaveAudio {
 
   startClock() {
     clearInterval(this._timer);
+    this._timer = null;
     this.nextTime = this.ctx.currentTime + 0.08;
     this.step = 0;
     this.trackBar = 0;
@@ -445,7 +495,12 @@ export class RaveAudio {
     this.grid = [];
     this.kickTimes = [];
     this._resetGates(this.ctx.currentTime);
-    this._timer = setInterval(() => this.tick(), 25);
+    // Exactly one clock drives the scheduler. With the worklet active its port
+    // messages call tick(); otherwise the timer is the only source, so the two
+    // can never double-schedule a step.
+    if (!this._usingWorklet || !this._clockNode) {
+      this._timer = setInterval(() => this.tick(), 25);
+    }
     this.tick();
   }
 
@@ -481,7 +536,7 @@ export class RaveAudio {
       this.curSection = null;
     } else if (this.trackBar >= totalBars(this.track)) {
       if (this.autoAdvance) {
-        this.applyTrack((this.trackIndex + 1) % TRACKS.length, false, t);
+        this.applyTrack(this._walk(1), false, t);
       }
       this.trackBar = 0;
       this.curSection = null;
@@ -490,6 +545,13 @@ export class RaveAudio {
     const sec = sectionForBar(this.track, this.trackBar);
     this.curSection = sec;
     this.curBar = this.trackBar;
+    // One seeded fill variant per fill bar (last bar of build/drop/drop2).
+    // Choosing it on the bar line means the RNG sequence — and therefore the
+    // variation — is reproducible from `setSeed`.
+    const fillBar = sec.last
+      && !(sec.name === 'drop' && sec.index >= 4 && sec.index <= 5)
+      && (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2');
+    this._fillVariant = fillBar ? Math.floor(this.nextRand() * 4) : -1;
     this.stepDur = 60 / this.track.bpm / 4;
     const barDur = this.stepDur * 16;
     this.trackBar++;
@@ -595,6 +657,16 @@ export class RaveAudio {
     }
   }
 
+  /** Re-copy the current track's acid line, discarding mutations. */
+  _resetAcid() {
+    const tr = this.track || TRACKS[this.trackIndex] || TRACKS[0];
+    this._lastAcidNote = null;
+    this.acidNotes = tr.acid ? [...tr.acid.notes] : null;
+    this.acidAcc = tr.acid
+      ? (tr.acid.acc || '.'.repeat(16)).split('').slice(0, 16)
+      : null;
+  }
+
   mutateAcid() {
     if (!this.acidNotes) return;
     for (let i = 0; i < this.acidNotes.length; i++) {
@@ -620,6 +692,15 @@ export class RaveAudio {
       bpm: this.track.bpm,
     });
     if (this.grid.length > 96) this.grid.splice(0, this.grid.length - 96);
+  }
+
+  /**
+   * Seeded micro-timing for hats and percussion: 2-4 ms with a random sign.
+   * The kick never calls this, so it remains the grid anchor.
+   */
+  _micro() {
+    const ms = 2 + this.nextRand() * 2;
+    return ((this.nextRand() < 0.5 ? -1 : 1) * ms) / 1000;
   }
 
   scheduleStep(step, t) {
@@ -656,17 +737,17 @@ export class RaveAudio {
 
     if (layers.includes('hat') && hitAt(tr.hat, step)) {
       const acc = hitAt(tr.hat, step) === 2;
-      this.hat(ts, { gain: acc ? 0.16 : 0.1 + r * 0.025, open: false, pan: rnd(-0.4, 0.4) });
+      this.hat(ts + this._micro(), { gain: acc ? 0.16 : 0.1 + r * 0.025, open: false, pan: rnd(-0.4, 0.4) });
     }
     if (layers.includes('openhat') && tr.openhat && hitAt(tr.openhat, step)) {
-      this.hat(ts, { gain: 0.13, open: true, pan: rnd(-0.2, 0.2) });
+      this.hat(ts + this._micro(), { gain: 0.13, open: true, pan: rnd(-0.2, 0.2) });
     }
     if (r < 0.06 && layers.includes('hat')) {
-      this.hat(ts + stepDur * 0.5, { gain: 0.035, open: false, pan: rnd(-0.6, 0.6) });
+      this.hat(ts + stepDur * 0.5 + this._micro(), { gain: 0.035, open: false, pan: rnd(-0.6, 0.6) });
     }
     if (tr.rollingToms && layers.includes('perc') && step % 2 === 0 && this.samples.ready) {
       const key = step % 4 === 0 ? 'tom-low909' : 'tom-mid909';
-      this.sampleHit(key, t + stepDur * 0.5, {
+      this.sampleHit(key, t + stepDur * 0.5 + this._micro(), {
         gain: 0.1,
         rate: step % 8 === 0 ? 0.93 : 1.07,
         pan: 0.12,
@@ -678,14 +759,14 @@ export class RaveAudio {
     }
     if (sec.name === 'break' && this.samples.ready) {
       if (step % 8 === 4) {
-        this.sampleHit('rim909', t, { gain: 0.09, pan: 0.15, rev: 0.35, maxDur: 0.3 });
+        this.sampleHit('rim909', t + this._micro(), { gain: 0.09, pan: 0.15, rev: 0.35, maxDur: 0.3 });
       }
       if (step % 2 === 1) {
-        this.sampleHit('shaker', ts, { gain: 0.032, rate: 0.95 + r * 0.1, pan: rnd(-0.4, 0.4), hp: 2400 });
+        this.sampleHit('shaker', ts + this._micro(), { gain: 0.032, rate: 0.95 + r * 0.1, pan: rnd(-0.4, 0.4), hp: 2400 });
       }
     }
     if (tr.shaker && layers.includes('hat') && step % 2 === 1 && this.samples.ready) {
-      this.sampleHit('shaker', ts, {
+      this.sampleHit('shaker', ts + this._micro(), {
         gain: 0.055, rate: 0.95 + r * 0.1, pan: rnd(-0.5, 0.5), hp: 2400, rev: 0.04,
       });
     }
@@ -693,11 +774,24 @@ export class RaveAudio {
     if (layers.includes('clap') && hitAt(tr.clap, step)) {
       this.clap(t, hitAt(tr.clap, step) === 2 ? 0.5 : 0.34);
     }
+    // Seeded ghost claps on the offbeat eighths: a hand, not a machine. The
+    // probability and timing come from the same RNG `setSeed` replays.
+    if (
+      !release &&
+      layers.includes('clap') &&
+      tr.clap &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      (step === 2 || step === 6 || step === 10 || step === 14) &&
+      hitAt(tr.clap, step) === 0 &&
+      this.nextRand() < 0.22
+    ) {
+      this.clap(t + stepDur * 0.5 + this._micro(), 0.06 + this.nextRand() * 0.03);
+    }
     if (tr.snare && hitAt(tr.snare, step) && !release) {
       this.snare(t, 0.2);
     }
     if (layers.includes('perc') && tr.perc && hitAt(tr.perc, step)) {
-      this.perc(ts, { type: tr.percType, gain: 0.13 + r * 0.05, pan: rnd(-0.55, 0.55) });
+      this.perc(ts + this._micro(), { type: tr.percType, gain: 0.13 + r * 0.05, pan: rnd(-0.55, 0.55) });
     }
 
     if (layers.includes('bass') && tr.bass.notes[step] !== -99) {
@@ -734,23 +828,37 @@ export class RaveAudio {
       this.lead(t, midi, tr.lead);
     }
 
-    if (
-      sec.last &&
-      !release &&
-      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
-      step >= 8 &&
-      step % 2 === 0
-    ) {
-      this.snare(t, 0.1 + (step - 8) * 0.018);
-      if (step >= 12 && tr.percType === 'metal') this.perc(t, { type: 'metal', gain: 0.08, pan: 0.2 });
+    if (layers.includes('hook') && tr.hook && tr.hook.notes[step] !== -99) {
+      const midi = degreeToMidi(tr, tr.hook.notes[step], 1);
+      this.hook(t, midi, tr.hook);
     }
-    if (
-      sec.last &&
+
+    const fill = sec.last &&
       !release &&
-      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
-      (step === 12 || step === 14)
-    ) {
-      this.tom(t, step === 12 ? 'tom-mid909' : 'tom-hi909', 0.2, rnd(-0.3, 0.3));
+      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2');
+    if (fill) {
+      const v = this._fillVariant < 0 ? 0 : this._fillVariant;
+      const snareSteps = [
+        [8, 10, 12, 14],
+        [9, 11, 13, 15],
+        [8, 10, 14],
+        [12, 14, 15],
+      ][v];
+      if (snareSteps.includes(step)) {
+        this.snare(t + this._micro(), 0.1 + (step - 8) * 0.018);
+        if ((step >= 12 || v === 3) && tr.percType === 'metal') {
+          this.perc(ts + this._micro(), { type: 'metal', gain: 0.08, pan: 0.2 });
+        }
+      }
+      const tomSteps = [
+        { 12: 'tom-mid909', 14: 'tom-hi909' },
+        { 11: 'tom-hi909', 13: 'tom-mid909' },
+        { 10: 'tom-mid909', 13: 'tom-hi909' },
+        { 12: 'tom-hi909', 15: 'tom-mid909' },
+      ][v];
+      if (tomSteps[step]) {
+        this.tom(t + this._micro(), tomSteps[step], 0.2, rnd(-0.3, 0.3));
+      }
     }
     if (sec.last && !release && (sec.name === 'drop' || sec.name === 'drop2') && step === 15) {
       this.tom(t, 'tom-low909', 0.22, rnd(-0.15, 0.15));
@@ -1319,6 +1427,96 @@ export class RaveAudio {
     a.onended = () => { lp.disconnect(); g.disconnect(); shaper.disconnect(); bg.disconnect(); hp.disconnect(); sends.forEach((n) => n.disconnect()); };
   }
 
+  /**
+   * Hook voice: the second melodic signature. Three deliberately different
+   * timbres share one envelope path — `hoover` (detuned saws with a falling
+   * pitch and a peaking formant), `formant` (saw plus sub square through a
+   * narrow band-pass vowel) and `pluck` (short square/triangle transient).
+   * Gain is per track and always nonzero; it never reuses the lead voice.
+   */
+  hook(t, midi, o = {}) {
+    const {
+      voice = 'hoover', tone = 2200, gain = 0.08, formant = 900,
+      detune = 9, dur = 0.16,
+    } = o;
+    const f = midiToFreq(midi);
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, voice === 'pluck' ? 0.002 : 0.012, dur, 0.06);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = voice === 'pluck' ? 6 : 3.2;
+    lp.frequency.setValueAtTime(tone * (voice === 'pluck' ? 1.8 : 1.35), t);
+    lp.frequency.exponentialRampToValueAtTime(tone * (voice === 'pluck' ? 0.28 : 0.5), t + Math.max(0.06, dur));
+
+    const oscs = [];
+    const extras = [];
+    const add = (type, freq, cents = 0, level = 1) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = type;
+      if (voice === 'hoover') {
+        osc.frequency.setValueAtTime(freq * 1.16, t);
+        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.09);
+      } else {
+        osc.frequency.setValueAtTime(freq, t);
+      }
+      osc.detune.value = cents;
+      const vg = this.ctx.createGain();
+      vg.gain.value = level;
+      osc.connect(vg);
+      vg.connect(lp);
+      osc.start(t);
+      osc.stop(t + dur + 0.08);
+      oscs.push(osc);
+      extras.push(vg);
+    };
+
+    if (voice === 'pluck') {
+      add('square', f, 0, 0.45);
+      add('triangle', f * 2, -4, 0.25);
+    } else {
+      add('sawtooth', f, -detune, 0.5);
+      add('sawtooth', f, detune, 0.5);
+      if (voice === 'formant') add('square', f / 2, 0, 0.35);
+    }
+
+    const colour = this.ctx.createBiquadFilter();
+    if (voice === 'formant') {
+      colour.type = 'bandpass';
+      colour.frequency.value = formant;
+      colour.Q.value = 5;
+      // Keep a third of the dry low-passed saw so the vowel is a colour, not a
+      // thin whistle that disappears on small speakers.
+      const dry = this.ctx.createGain();
+      dry.gain.value = 0.32;
+      lp.connect(dry);
+      dry.connect(g);
+      extras.push(dry);
+    } else if (voice === 'hoover') {
+      colour.type = 'peaking';
+      colour.frequency.value = formant;
+      colour.Q.value = 2.5;
+      colour.gain.value = 6;
+    } else {
+      colour.type = 'highpass';
+      colour.frequency.value = 300;
+    }
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = voice === 'pluck' ? 380 : 160;
+    lp.connect(colour);
+    colour.connect(g);
+    g.connect(hp);
+    hp.connect(this.musicBus);
+    const sends = this._send(hp, voice === 'pluck' ? 0.18 : 0.38, voice === 'pluck' ? 0.3 : 0.22);
+    oscs[0].onended = () => {
+      lp.disconnect(); colour.disconnect(); g.disconnect(); hp.disconnect();
+      extras.forEach((n) => n.disconnect());
+      sends.forEach((n) => n.disconnect());
+    };
+  }
+
   riser(t, dur) {
     const { src, out } = this._noise(t, dur, 0.2);
     const bp = this.ctx.createBiquadFilter();
@@ -1556,9 +1754,45 @@ export class RaveAudio {
     return this._freqBuf;
   }
 
+  /** True when `indices` is a permutation of every TRACKS index. */
+  _validOrder(indices) {
+    if (!Array.isArray(indices) || indices.length !== TRACKS.length) return false;
+    const seen = new Set();
+    for (const index of indices) {
+      if (!Number.isInteger(index) || index < 0 || index >= TRACKS.length || seen.has(index)) {
+        return false;
+      }
+      seen.add(index);
+    }
+    return true;
+  }
+
+  /** Keep the internal order cursor on the current or queued track. */
+  _syncOrderPos(index = this.pendingIndex != null ? this.pendingIndex : this.trackIndex) {
+    this.orderPos = this.order ? this.order.indexOf(index) : -1;
+    return this.orderPos;
+  }
+
+  /**
+   * Step through the running order, wrapping at both ends. Without an order
+   * this is the old sequential walk. The base is the queued track when one is
+   * pending, so repeated next()/prev() presses move the queue forward.
+   */
+  _walk(dir) {
+    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
+    if (this.order) {
+      let pos = this.order.indexOf(base);
+      if (pos < 0) pos = dir > 0 ? -1 : 0;
+      return this.order[(pos + dir + this.order.length) % this.order.length];
+    }
+    return (base + dir + TRACKS.length) % TRACKS.length;
+  }
+
   select(index, immediate = false) {
     if (!this.ready) return;
+    if (!Number.isInteger(index) || index < 0 || index >= TRACKS.length) return;
     if (!this.playing) immediate = true;
+    if (this.order) this.orderPos = this.order.indexOf(index);
     if (immediate) {
       this.applyTrack(index);
       this.trackBar = 0;
@@ -1573,13 +1807,52 @@ export class RaveAudio {
   }
 
   next() {
-    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
-    this.select((base + 1) % TRACKS.length);
+    this.select(this._walk(1));
   }
 
   prev() {
-    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
-    this.select((base - 1 + TRACKS.length) % TRACKS.length);
+    this.select(this._walk(-1));
+  }
+
+  /**
+   * Reseed the musical RNG and restart the acid line from the track's authored
+   * notes/accents. Returns the stored seed.
+   */
+  setSeed(seed) {
+    const n = Number(seed);
+    this.seed = Number.isFinite(n) ? (n >>> 0) : 0;
+    // xorshift cannot leave zero; 0 is still what getSeed reports.
+    this._rng = this.seed || 0x9e3779b9;
+    this._resetAcid();
+    return this.seed;
+  }
+
+  getSeed() {
+    return this.seed;
+  }
+
+  /**
+   * Install the running order as TRACKS indices. Invalid input returns false
+   * and leaves the previous order untouched.
+   */
+  setOrder(indices) {
+    if (!this._validOrder(indices)) return false;
+    this.order = indices.slice();
+    this._syncOrderPos();
+    return true;
+  }
+
+  getOrder() {
+    return this.order ? this.order.slice() : null;
+  }
+
+  /** Serializable seed/order/cursor state for share links and tests. */
+  getSetState() {
+    return {
+      seed: this.seed,
+      order: this.order ? this.order.slice() : null,
+      trackIndex: this.trackIndex,
+    };
   }
 
   async toggle() {
