@@ -1,8 +1,53 @@
 /**
  * Bar menu. Every drink is a timed post-processing state: the screen is the
  * high, the music never stops. Values stack, capped to keep the picture
- * readable and below seizure territory.
+ * readable and below seizure territory. The 3-shot stack is a readability
+ * default, not a hard rule: the manager can lift it, which makes the clamps in
+ * `update()` the only thing standing between 12 stacked drinks and a broken
+ * frame.
  */
+
+/** Hard cap on simultaneous shots when the unlimited switch is off. */
+const MAX_ACTIVE = 3;
+
+/** Per-shot uniform bounds, applied once after all active shots have stacked. */
+const LIMITS = {
+  rgb: [0, 1.2],
+  warp: [-0.4, 0.5],
+  zoom: [0.85, 1.25],
+  kaleido: [0, 1],
+  pixel: [0, 1],
+  ghost: [0, 1.3],
+  invert: [0, 1],
+  sat: [0, 2.2],
+  bright: [0.4, 1.7],
+  contrast: [0.7, 1.7],
+  strobe: [0, 0.2],
+  noise: [0, 0.2],
+  scan: [0, 0.35],
+  vignette: [0, 1],
+  slice: [0, 1],
+  wobble: [0, 1.4],
+  grain: [0, 2],
+  shakeX: [-0.015, 0.015],
+  shakeY: [-0.015, 0.015],
+};
+
+// Non-finite input (e.g. a bad kickPulse from a dropped audio frame) must not
+// poison the uniform; falling back to the lower bound keeps the frame drawable.
+const clamp = (v, a, b) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : a);
+
+const TAU = Math.PI * 2;
+
+/**
+ * Fold an angle into [-π, π]. `hueRotate` only uses cos/sin of this value, so
+ * wrapping is visually identical to the raw accumulation while keeping the
+ * uniform bounded when shots stack for a full minute.
+ */
+function wrapAngle(a) {
+  if (!Number.isFinite(a)) return 0;
+  return a - TAU * Math.floor((a + Math.PI) / TAU);
+}
 
 const BASE = {
   rgb: 0,
@@ -172,19 +217,122 @@ export const DRINKS = [
       v.rgb += 0.12 * env;
     },
   },
+  {
+    id: 'fairy',
+    name: 'ЗЕЛЁНАЯ ФЕЯ',
+    sub: 'абсент, 45 оборотов',
+    desc: 'зал цветёт ведьминым кругом',
+    color: '#39ff88',
+    dur: 21000,
+    cd: 9000,
+    apply(v, env, t) {
+      // Deliberately never a full kaleido: at 0.8 the mandala still reads as a
+      // room, and the wobble is what sells "fairy" rather than КАЛЕЙДОСКОП.
+      v.kaleido += 0.8 * env;
+      v.wobble += (0.9 + Math.sin(t * 0.5) * 0.15) * env;
+      v.hue += Math.sin(t * 0.45) * 0.4 * env;
+      v.sat += 0.5 * env;
+      // Green bias lives in the tint, so hue keeps drifting without dropping
+      // the absinthe colour.
+      v.tint[0] *= 1 - 0.15 * env;
+      v.tint[1] *= 1 + 0.18 * env;
+      v.tint[2] *= 1 - 0.1 * env;
+    },
+  },
+  {
+    id: 'shrimp',
+    name: 'КРОВЬ КРЕВЕТКИ',
+    sub: 'железо и хитин',
+    desc: 'пульс бьёт красным по глазам',
+    color: '#e01b2e',
+    dur: 18000,
+    cd: 8500,
+    apply(v, env, t, state) {
+      const p = Math.min(1.3, Math.max(0, (state && state.kickPulse) || 0));
+      // Kick-timed, not free-running: the strobe/zoom only flare on the beat,
+      // which keeps this distinct from ЭНЕРГЕТИК's constant brightening.
+      v.tint[0] *= 1 + 0.5 * env;
+      v.tint[1] *= 1 - 0.3 * env;
+      v.tint[2] *= 1 - 0.35 * env;
+      v.contrast += (0.3 + p * 0.12) * env;
+      v.rgb += (0.55 + p * 0.2) * env;
+      v.zoom += (0.02 + p * 0.035) * env;
+      v.strobe += Math.min(0.12, p * 0.11) * env;
+      v.sat += 0.18 * env;
+      void t;
+    },
+  },
+  {
+    id: 'glass',
+    name: 'СТЕКЛЯННЫЙ ГРЕЙ',
+    sub: 'прозрачный, но шумный',
+    desc: 'всё видно насквозь и в решётку',
+    color: '#dfe6f2',
+    dur: 16000,
+    cd: 7500,
+    apply(v, env) {
+      // Ghost + pixel + scan is a combination no other shot uses: frosted pane
+      // rather than the ghost-only ДВОЙНАЯ ДОЗА or the pixel-burst ГЛЮК.
+      v.ghost += 0.75 * env;
+      v.pixel += 0.4 * env;
+      v.rgb += 0.45 * env;
+      v.bright += 0.16 * env;
+      v.scan += 0.22 * env;
+      v.contrast += 0.1 * env;
+      v.noise += 0.02 * env;
+      v.zoom += 0.012 * env;
+    },
+  },
+  {
+    id: 'void',
+    name: 'ЧЁРНАЯ ДЫРА',
+    sub: 'горизонт событий в стакане',
+    desc: 'свет не возвращается, кадры рвёт',
+    color: '#3b1a52',
+    dur: 15000,
+    cd: 9500,
+    apply(v, env, t) {
+      const pull = 0.5 + 0.5 * Math.sin(t * 2.2);
+      // Unlike ТЁМНАЯ МАТЕРИЯ this is only a partial invert with the colour
+      // drained out and slices tearing: no grain, no tint, and it pulls the
+      // picture inward instead of leaving the framing alone.
+      v.invert += (0.45 + pull * 0.2) * env;
+      v.sat -= 0.7 * env;
+      v.vignette += 0.28 * env;
+      v.slice += (0.35 + pull * 0.35) * env;
+      v.zoom -= 0.05 * env;
+      v.bright -= 0.08 * env;
+      v.noise += 0.03 * env;
+    },
+  },
 ];
-
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export class EffectsManager {
   constructor() {
     this.active = [];
     this.lastUsed = {};
+    this.unlimited = false;
     this.values = this.blank();
   }
 
   blank() {
     return { ...BASE, tint: [1, 1, 1] };
+  }
+
+  /**
+   * Lift (`true`) or restore (`false`) the 3-shot stack cap.
+   * Turning off trims immediately to the newest MAX_ACTIVE shots: with 12
+   * active, every drink is rejected by `canDrink` (`active`), so a deferred
+   * "next drink trims" path is unreachable and the cap could stay off while
+   * the UI claims `макс. 3`. Cooldown bookkeeping is untouched, so a trimmed
+   * shot cannot be re-drunk before its cd expires.
+   */
+  setUnlimited(on) {
+    this.unlimited = !!on;
+    if (!this.unlimited && this.active.length > MAX_ACTIVE) {
+      this.active = this.active.slice(-MAX_ACTIVE);
+    }
+    return this.unlimited;
   }
 
   get(id) {
@@ -210,7 +358,7 @@ export class EffectsManager {
   drink(drink, now) {
     const can = this.canDrink(drink, now);
     if (!can.ok) return can;
-    if (this.active.length >= 3) {
+    while (!this.unlimited && this.active.length >= MAX_ACTIVE) {
       const removed = this.active.shift();
       removed.dead = true;
     }
@@ -234,22 +382,12 @@ export class EffectsManager {
       const env = Math.min(1, fadeIn, fadeOut);
       a.drink.apply(v, env, now, state);
     }
-    v.rgb = clamp(v.rgb, 0, 1.2);
-    v.warp = clamp(v.warp, -0.4, 0.5);
-    v.zoom = clamp(v.zoom, 0.85, 1.25);
-    v.kaleido = clamp(v.kaleido, 0, 1);
-    v.pixel = clamp(v.pixel, 0, 1);
-    v.ghost = clamp(v.ghost, 0, 1.3);
-    v.invert = clamp(v.invert, 0, 1);
-    v.sat = clamp(v.sat, 0, 2.2);
-    v.bright = clamp(v.bright, 0.4, 1.7);
-    v.contrast = clamp(v.contrast, 0.7, 1.7);
-    v.strobe = clamp(v.strobe, 0, 0.2);
-    v.noise = clamp(v.noise, 0, 0.2);
-    v.vignette = clamp(v.vignette, 0, 1);
-    v.slice = clamp(v.slice, 0, 1);
-    v.wobble = clamp(v.wobble, 0, 1.4);
-    v.time = now;
+    for (const key of Object.keys(LIMITS)) {
+      const [lo, hi] = LIMITS[key];
+      v[key] = clamp(v[key], lo, hi);
+    }
+    v.hue = wrapAngle(v.hue);
+    v.time = Number.isFinite(now) ? now : 0;
     for (let i = 0; i < 3; i++) v.tint[i] = clamp(v.tint[i], 0, 1.8);
     this.values = v;
     return v;
