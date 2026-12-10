@@ -45,6 +45,13 @@ const LAYERS = {
   outro: ['kick', 'hat', 'pad'],
 };
 
+/**
+ * Bars 5-6 of the first drop (0-based index 4-5) are a breathing window:
+ * drums only, so the second half of the drop has somewhere to go. The
+ * section itself stays `drop` for the UI and the arrangement filter.
+ */
+const RELEASE_LAYERS = ['kick', 'hat', 'openhat', 'clap'];
+
 /** 0 = rest, 1 = hit, 2 = accent, 0.5 = ghost */
 function hitAt(pattern, step) {
   const ch = pattern ? pattern[step] : '.';
@@ -121,6 +128,9 @@ export class RaveAudio {
     this._drinkKey = '';
     this._soloKick = false;
     this._soloPrev = null;
+    // Musical time the current outro tail was armed for; applyTrack compares
+    // it to the switch time to tell an auto hand-off from a manual jump.
+    this._outroTailAt = null;
   }
 
   nextRand() {
@@ -179,7 +189,13 @@ export class RaveAudio {
     // pumps against it.
     this.kickBus = ctx.createGain();
     this.kickBus.gain.value = KICK_BUS;
-    this.kickBus.connect(this.comp);
+    // Pre-drop gap gate. Gabber/breakbeat put a kick on step 15, and the kick
+    // rumble is fed from this bus, so the arrangement hole needs its own gate
+    // here: closing only the music bus leaves the kick bus wide open.
+    this.kickGate = ctx.createGain();
+    this.kickGate.gain.value = 1;
+    this.kickBus.connect(this.kickGate);
+    this.kickGate.connect(this.comp);
 
     // Sidechain low-shelf: sits between the ducked bus and the compressor, so
     // it carves 110 Hz for the kick without touching the kick itself.
@@ -187,11 +203,17 @@ export class RaveAudio {
     this.duckShelf.type = 'lowshelf';
     this.duckShelf.frequency.value = 110;
     this.duckShelf.gain.value = 0;
-    this.duckShelf.connect(this.comp);
 
     this.duck = ctx.createGain();
     this.duck.gain.value = 1;
+    // Arrangement gap gate: placed after the ducked sum, so it also silences
+    // the reverb and delay returns, which bypass `musicGate`. The kick has its
+    // own gate because it bypasses the sidechain entirely.
+    this.gapGate = ctx.createGain();
+    this.gapGate.gain.value = 1;
     this.duck.connect(this.duckShelf);
+    this.duckShelf.connect(this.gapGate);
+    this.gapGate.connect(this.comp);
 
     // --- music chain ------------------------------------------------------
     // chorus -> arrangement filter -> drink filter -> shelf -> gate -> duck -> sidechain shelf
@@ -333,7 +355,7 @@ export class RaveAudio {
     this.kickRevLP2.frequency.value = 170;
     this.kickRevReturn = ctx.createGain();
     this.kickRevReturn.gain.value = 0.22;
-    this.kickBus.connect(this.kickRevSend);
+    this.kickGate.connect(this.kickRevSend);
     this.kickRevSend.connect(this.kickRevHP);
     this.kickRevHP.connect(this.kickRevLP);
     this.kickRevLP.connect(this.kickRevConv);
@@ -378,7 +400,14 @@ export class RaveAudio {
     this.startClock();
   }
 
-  applyTrack(index, silent = false) {
+  /**
+   * Switch tracks. Single seam for auto-advance, `select` and next/prev: the
+   * track swap, the DJ hand-off and the intro impact all happen here, so no
+   * caller can change tracks without the transition. `at` is the musical time
+   * of the switch (the new bar); the lookahead scheduler may call this slightly
+   * before `currentTime` reaches it.
+   */
+  applyTrack(index, silent = false, at = 0) {
     this.trackIndex = index;
     this.track = TRACKS[index];
     const beat = 60 / this.track.bpm;
@@ -392,7 +421,19 @@ export class RaveAudio {
     this.acidAcc = this.track.acid
       ? (this.track.acid.acc || '.'.repeat(16)).split('').slice(0, 16)
       : null;
-    if (!silent && this.playing) this.transitionSfx(this.ctx.currentTime + 0.02);
+    if (!silent && this.playing) {
+      const now = this.ctx.currentTime;
+      const t = Math.max(at || now, now);
+      // Auto-advance has already armed the tail on the last outro bar. A manual
+      // jump has no outro bar to play, so it gets a short throw here: filter
+      // open plus echo tail, then the new intro's impact on its first bar.
+      if (!this._outroTailAt || Math.abs(t - this._outroTailAt) > 0.08) {
+        this._openFilter(t, 0.4);
+        this._tailThrow(t, Math.min(0.6, beat * 2));
+      }
+      this._landIntro(t);
+      this._outroTailAt = null;
+    }
   }
 
   startClock() {
@@ -403,6 +444,7 @@ export class RaveAudio {
     this.curSection = null;
     this.grid = [];
     this.kickTimes = [];
+    this._resetGates(this.ctx.currentTime);
     this._timer = setInterval(() => this.tick(), 25);
     this.tick();
   }
@@ -433,16 +475,17 @@ export class RaveAudio {
 
   barBoundary(t) {
     if (this.pendingIndex != null) {
-      this.applyTrack(this.pendingIndex);
+      this.applyTrack(this.pendingIndex, false, t);
       this.pendingIndex = null;
       this.trackBar = 0;
       this.curSection = null;
     } else if (this.trackBar >= totalBars(this.track)) {
       if (this.autoAdvance) {
-        this.applyTrack((this.trackIndex + 1) % TRACKS.length);
+        this.applyTrack((this.trackIndex + 1) % TRACKS.length, false, t);
       }
       this.trackBar = 0;
       this.curSection = null;
+      this._outroTailAt = null;
     }
     const sec = sectionForBar(this.track, this.trackBar);
     this.curSection = sec;
@@ -495,7 +538,16 @@ export class RaveAudio {
       }
     }
 
-    // Last two beats of a build: 16th gate on the music (kick stays).
+    // DJ hand-off: the last outro bar opens the arrangement filter and throws
+    // the bus into the delay/reverb returns. applyTrack() lands the switch and
+    // the new intro's impact on the next bar, so the tail belongs here — it has
+    // to play before the new track's first bar exists in the scheduler.
+    if (sec.name === 'outro' && sec.last && (this.autoAdvance || this.pendingIndex != null)) {
+      this.armOutroTail(t, barDur);
+    }
+
+    // Last two beats of a build: 16th gate on the music. The final 1/8 is left
+    // to the pre-drop gap below, so the stutter ends at step 14.
     if (sec.name === 'build' && sec.last) {
       const g = this.musicGate.gain;
       const beat = barDur / 4;
@@ -503,14 +555,29 @@ export class RaveAudio {
       const start = t + barDur - beat * 2;
       g.cancelScheduledValues(t);
       g.setValueAtTime(1, t);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 6; i++) {
         const s0 = start + i * gs;
         g.setValueAtTime(1, s0);
         g.linearRampToValueAtTime(0.12, s0 + 0.003);
         g.setValueAtTime(0.12, s0 + gs * 0.55);
         g.linearRampToValueAtTime(1, s0 + gs * 0.55 + 0.003);
       }
-      g.setValueAtTime(1, t + barDur);
+    }
+
+    // Pre-drop gap: the last 1/8 of a build is a real hole. scheduleStep()
+    // writes nothing on steps 14-15; here both buses are closed, so neither a
+    // kick tail/rumble nor a music or return tail can bleed into the silence.
+    // The gates reopen on the bar line, where the drop's impact lands.
+    if (sec.name === 'build' && sec.last) {
+      const gapStart = t + barDur - barDur / 8;
+      for (const gate of [this.musicGate, this.kickGate, this.gapGate]) {
+        const g = gate.gain;
+        g.cancelScheduledValues(gapStart - 0.004);
+        g.setValueAtTime(1, gapStart - 0.004);
+        g.linearRampToValueAtTime(0.0001, gapStart);
+        g.setValueAtTime(0.0001, t + barDur - 0.002);
+        g.linearRampToValueAtTime(1, t + barDur);
+      }
     }
 
     const padSections = sec.name === 'break' || sec.name === 'outro';
@@ -558,7 +625,14 @@ export class RaveAudio {
   scheduleStep(step, t) {
     const tr = this.track;
     const sec = this.curSection || { name: 'intro', last: false, index: 0 };
-    const layers = LAYERS[sec.name] || LAYERS.intro;
+    // Pre-drop gap: the last 1/8 of a build writes nothing at all. The gates in
+    // barBoundary close both buses, and skipping here keeps the snare roll,
+    // toms and any step-15 kick out of the hole as well.
+    if (sec.name === 'build' && sec.last && step >= 14) return;
+    // Release window after the first four drop bars: drums only, no bass,
+    // acid, stab, lead or perc. The section stays `drop`.
+    const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
+    const layers = release ? RELEASE_LAYERS : (LAYERS[sec.name] || LAYERS.intro);
     const stepDur = this.stepDur;
     const swing = tr.swing && step % 2 ? stepDur * tr.swing : 0;
     const ts = t + swing;
@@ -619,7 +693,7 @@ export class RaveAudio {
     if (layers.includes('clap') && hitAt(tr.clap, step)) {
       this.clap(t, hitAt(tr.clap, step) === 2 ? 0.5 : 0.34);
     }
-    if (tr.snare && hitAt(tr.snare, step)) {
+    if (tr.snare && hitAt(tr.snare, step) && !release) {
       this.snare(t, 0.2);
     }
     if (layers.includes('perc') && tr.perc && hitAt(tr.perc, step)) {
@@ -662,6 +736,7 @@ export class RaveAudio {
 
     if (
       sec.last &&
+      !release &&
       (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
       step >= 8 &&
       step % 2 === 0
@@ -671,12 +746,13 @@ export class RaveAudio {
     }
     if (
       sec.last &&
+      !release &&
       (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
       (step === 12 || step === 14)
     ) {
       this.tom(t, step === 12 ? 'tom-mid909' : 'tom-hi909', 0.2, rnd(-0.3, 0.3));
     }
-    if (sec.last && (sec.name === 'drop' || sec.name === 'drop2') && step === 15) {
+    if (sec.last && !release && (sec.name === 'drop' || sec.name === 'drop2') && step === 15) {
       this.tom(t, 'tom-low909', 0.22, rnd(-0.15, 0.15));
     }
   }
@@ -1359,9 +1435,66 @@ export class RaveAudio {
     src.onended = () => { out.disconnect(); bp.disconnect(); sends.forEach((n) => n.disconnect()); };
   }
 
-  transitionSfx(t) {
-    this.impact(t);
-    this.downlifter(t, 0.9);
+  // =====================================================================
+  // DJ transition
+  // =====================================================================
+
+  /**
+   * Last outro bar of the outgoing track: open the arrangement filter and throw
+   * the bus into the delay/reverb returns. Called by barBoundary, because the
+   * tail has to play one bar before the switch; applyTrack() owns the rest.
+   */
+  armOutroTail(t, barDur) {
+    if (!this.sectionFilter) return;
+    this._openFilter(t, Math.min(0.5, barDur * 0.5));
+    this._tailThrow(t, Math.min(0.9, barDur * 0.6));
+    this._outroTailAt = t + barDur;
+  }
+
+  /** Ramp the arrangement low-pass wide open so the outgoing tail is audible. */
+  _openFilter(t, time) {
+    if (!this.sectionFilter) return;
+    const sf = this.sectionFilter.frequency;
+    sf.cancelScheduledValues(t);
+    sf.setValueAtTime(4500, t);
+    sf.exponentialRampToValueAtTime(18000, t + time);
+  }
+
+  /**
+   * Filtered noise thrown hard into the delay and reverb returns: the audible
+   * half of a hand-off. Direct level is tiny; the returns carry the tail across
+   * the bar line so the cut is never abrupt.
+   */
+  _tailThrow(t, dur) {
+    if (!this.musicBus) return;
+    const { src, out } = this._noise(t, dur, 0.001);
+    out.gain.cancelScheduledValues(t);
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(0.075, t + dur * 0.75);
+    out.gain.linearRampToValueAtTime(0.0001, t + dur);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(6500, t);
+    bp.frequency.exponentialRampToValueAtTime(700, t + dur);
+    bp.Q.value = 0.9;
+    out.connect(bp); bp.connect(this.musicBus);
+    const sends = this._send(bp, 0.9, 0.7);
+    src.onended = () => { out.disconnect(); bp.disconnect(); sends.forEach((n) => n.disconnect()); };
+  }
+
+  /** New intro's first bar: the impact (and crash) that lands after the tail. */
+  _landIntro(t) {
+    if (this.track.fx.impact) this.impact(t);
+    if (this.track.fx.crash) this.crash(t);
+  }
+
+  /** Force the arrangement/kick gates open after a restart or immediate jump. */
+  _resetGates(t) {
+    for (const gate of [this.musicGate, this.kickGate, this.gapGate]) {
+      if (!gate) continue;
+      gate.gain.cancelScheduledValues(t);
+      gate.gain.setValueAtTime(1, t);
+    }
   }
 
   // =====================================================================
@@ -1433,6 +1566,7 @@ export class RaveAudio {
       this.nextTime = this.ctx.currentTime + 0.06;
       this.step = Math.ceil(this.step / 16) * 16;
       this.grid.length = 0;
+      this._resetGates(this.ctx.currentTime);
     } else {
       this.pendingIndex = index;
     }
@@ -1460,6 +1594,7 @@ export class RaveAudio {
       // The scheduler may have queued seconds ahead before suspending.
       // Restart the queue from now so resuming is instant.
       this.nextTime = this.ctx.currentTime + 0.06;
+      this._resetGates(this.ctx.currentTime);
       this.fadeTo(1, 0.2);
       this.tick();
     }
