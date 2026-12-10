@@ -7,6 +7,7 @@
     <meta name="description" content="TOTENGARNELE — креветочный рейв. Процедурный техно-сет, бар с эффектами и очень много танцующих креветок." />
     <title>TOTENGARNELE — креветочный рейв</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦐</text></svg>" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
     <div id="app">
@@ -60,7 +61,13 @@
           </div>
           <p class="bar-note">Один глоток — и зал становится другим. Держится недолго.</p>
           <div class="drinks" id="drinks"></div>
-          <div class="bar-foot"><span>[1]–[8] налить</span><span>макс. 3 эффекта</span></div>
+          <div class="bar-foot">
+            <span>[1]–[0] налить</span>
+            <span class="bar-limit">
+              <span id="barLimit">макс. 3 эффекта</span>
+              <button class="secret" id="secretBtn" type="button" tabindex="-1" aria-hidden="true"></button>
+            </span>
+          </div>
         </aside>
 
         <aside class="panel playlist" id="playlist" aria-hidden="true">
@@ -72,7 +79,10 @@
             <button class="close" data-close="playlist" title="Закрыть">×</button>
           </div>
           <div class="track-list" id="trackList"></div>
-          <div class="bar-foot"><span>13 треков · всё вживую</span><span>[T]</span></div>
+          <div class="bar-foot">
+            <span>13 треков · всё вживую</span>
+            <button class="foot-link" id="shareBtn" type="button">ССЫЛКА НА СЕТ</button>
+          </div>
         </aside>
 
         <footer class="deck">
@@ -98,12 +108,17 @@
               <span class="dot">·</span>
               <span class="deck-genre" id="deckGenre">HARD TECHNO</span>
             </div>
+            <div class="deck-next" id="deckNext"></div>
           </div>
 
           <div class="deck-actions">
             <button class="neon-btn" id="barBtn">БАР <kbd>B</kbd></button>
             <button class="neon-btn" id="listBtn">ТРЕКИ <kbd>T</kbd></button>
             <button class="toggle on" id="autoBtn" title="Автосмена треков">AUTO</button>
+            <button class="toggle" id="shuffleBtn" title="Случайный порядок треков">SHUFFLE</button>
+            <button class="toggle" id="calmBtn" title="Спокойный режим: без вспышек">CALM</button>
+            <button class="ghost-btn panic" id="calmXBtn" title="Паника: погасить вспышки">X</button>
+            <button class="toggle rec" id="recBtn" title="Записать микс, максимум 5 минут">ЗАПИСЬ</button>
           </div>
         </footer>
 
@@ -160,7 +175,7 @@
             <div><kbd>←</kbd><kbd>→</kbd><span>прошлый / следующий трек</span></div>
             <div><kbd>B</kbd><span>открыть бар</span></div>
             <div><kbd>T</kbd><span>плейлист</span></div>
-            <div><kbd>1</kbd>…<kbd>8</kbd><span>выпить шот</span></div>
+            <div><kbd>1</kbd>…<kbd>0</kbd><span>выпить шот</span></div>
             <div><kbd>M</kbd><span>выключить звук</span></div>
             <div><kbd>H</kbd><span>спрятать интерфейс</span></div>
             <div><kbd>F</kbd><span>полный экран</span></div>
