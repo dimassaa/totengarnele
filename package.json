@@ -1,0 +1,15 @@
+{
+  "name": "totengarnele",
+  "version": "1.0.0",
+  "description": "Rave simulator: procedural techno, bar effects and far too many shrimp",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "vite": "^8.4.2"
+  },
+  "private": true
+}

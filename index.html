@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#06030a" />
+    <meta name="description" content="TOTENGARNELE — креветочный рейв. Процедурный техно-сет, бар с эффектами и очень много танцующих креветок." />
+    <title>TOTENGARNELE — креветочный рейв</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦐</text></svg>" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <canvas id="view"></canvas>
+      </div>
+      <div class="screen-fx" aria-hidden="true"></div>
+
+      <div class="ui" id="ui">
+        <header class="hud">
+          <div class="brand">
+            <div class="logo glitch" data-text="TOTENGARNELE">TOTENGARNELE</div>
+            <div class="brand-sub">КРЕВЕТОЧНЫЙ РЕЙВ · ПОДВАЛ №7</div>
+          </div>
+
+          <div class="now">
+            <div class="now-top">
+              <span class="chip" id="genre">HARD TECHNO</span>
+              <span class="bpm" id="bpm">152</span><span class="unit">BPM</span>
+              <span class="sep">/</span>
+              <span class="sect" id="section">INTRO</span>
+            </div>
+            <div class="now-title" id="trackTitle">МЯСОРУБКА</div>
+            <div class="now-artist" id="trackArtist">ДИДЖЕЙ КРЕВЕТКА</div>
+          </div>
+
+          <div class="status">
+            <div class="live" id="live"><i></i>LIVE</div>
+            <div class="clock-wrap">
+              <div class="clock" id="clock">03:00:00</div>
+              <div class="crowdline"><b id="crowdCount">0</b> КРЕВЕТОК В ЗАЛЕ</div>
+            </div>
+            <div class="status-btns">
+              <button class="ghost-btn" id="helpBtn" title="Управление (?)">?</button>
+              <button class="ghost-btn" id="fsBtn" title="Полный экран (F)">⛶</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="section-flash" id="sectionFlash"></div>
+
+        <div class="fx-stack" id="fxStack"></div>
+
+        <aside class="panel bar-panel" id="barPanel" aria-hidden="true">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">БАР «ТОКСИЧНЫЙ ПРИЛИВ»</div>
+              <div class="panel-title">МЕНЮ</div>
+            </div>
+            <button class="close" data-close="barPanel" title="Закрыть">×</button>
+          </div>
+          <p class="bar-note">Один глоток — и зал становится другим. Держится недолго.</p>
+          <div class="drinks" id="drinks"></div>
+          <div class="bar-foot"><span>[1]–[8] налить</span><span>макс. 3 эффекта</span></div>
+        </aside>
+
+        <aside class="panel playlist" id="playlist" aria-hidden="true">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">СЕТ НА СЕГОДНЯ</div>
+              <div class="panel-title">ТРЕКИ</div>
+            </div>
+            <button class="close" data-close="playlist" title="Закрыть">×</button>
+          </div>
+          <div class="track-list" id="trackList"></div>
+          <div class="bar-foot"><span>13 треков · всё вживую</span><span>[T]</span></div>
+        </aside>
+
+        <footer class="deck">
+          <div class="transport">
+            <button class="tbtn" id="prevBtn" title="Предыдущий (←)">⏮</button>
+            <button class="play" id="playBtn" title="Пауза (Space)"><span class="ico-pause"></span></button>
+            <button class="tbtn" id="nextBtn" title="Следующий (→)">⏭</button>
+          </div>
+
+          <div class="vol-wrap">
+            <span>VOL</span>
+            <input id="vol" type="range" min="0" max="100" value="72" aria-label="Громкость" />
+            <span id="volNum">72</span>
+          </div>
+
+          <div class="deck-center">
+            <div class="viz" id="viz" aria-hidden="true"></div>
+            <div class="arrange"><i id="arrangeFill"></i></div>
+            <div class="deck-meta">
+              <span class="deck-title" id="deckTitle">МЯСОРУБКА</span>
+              <span class="dot">·</span>
+              <span class="deck-artist" id="deckArtist">ДИДЖЕЙ КРЕВЕТКА</span>
+              <span class="dot">·</span>
+              <span class="deck-genre" id="deckGenre">HARD TECHNO</span>
+            </div>
+          </div>
+
+          <div class="deck-actions">
+            <button class="neon-btn" id="barBtn">БАР <kbd>B</kbd></button>
+            <button class="neon-btn" id="listBtn">ТРЕКИ <kbd>T</kbd></button>
+            <button class="toggle on" id="autoBtn" title="Автосмена треков">AUTO</button>
+          </div>
+        </footer>
+
+        <div class="toasts" id="toasts" aria-live="polite"></div>
+
+        <div class="hint" id="hint">
+          <span>ПРОБЕЛ — пауза</span><span>B — бар</span><span>T — треки</span><span>H — спрятать</span><span>?</span>
+        </div>
+
+        <div class="mini-ui" id="miniUi">
+          <button id="showUi" class="ghost-btn">ПОКАЗАТЬ ИНТЕРФЕЙС</button>
+        </div>
+      </div>
+
+      <div class="enter" id="enter">
+        <div class="enter-bg" aria-hidden="true">
+          <div class="enter-strobe"></div>
+          <div class="enter-arch"></div>
+        </div>
+        <div class="enter-inner">
+          <div class="enter-top"><span>СЕГОДНЯ</span><span>·</span><span>ВСЮ НОЧЬ</span><span>·</span><span>ВХОД 18+</span></div>
+          <h1 class="enter-logo glitch" data-text="TOTENGARNELE">TOTENGARNELE</h1>
+          <div class="enter-sub">КРЕВЕТОЧНЫЙ РЕЙВ В ПОДВАЛЕ</div>
+          <div class="enter-line">
+            <span></span><b>DJ КРЕВЕТКА</b><b>МОЛЛЮСК-303</b><b>ХОР КРЕВЕТОК</b><b>+10</b><span></span>
+          </div>
+          <div class="enter-row">
+            <button class="enter-btn" id="enterBtn">
+              <span>ВОЙТИ В КЛУБ</span>
+              <em>18+</em>
+            </button>
+            <div class="enter-side">
+              <div class="enter-side-line">00:00 — 07:00</div>
+              <div class="enter-side-line">ПОДВАЛ №7 · НАБЕРЕЖНАЯ</div>
+              <div class="enter-side-line dim">звук включится сам</div>
+            </div>
+          </div>
+          <div class="warn">
+            <b>ВНИМАНИЕ.</b> Стробы, вспышки и громкий звук. Не входи, если тебе плохо от мигающего света.
+            Наушники сделают вечер.
+          </div>
+          <div class="loading" id="loading">ЗАГРУЗКА КРЕВЕТОК <b id="loadPct">0%</b></div>
+        </div>
+        <div class="enter-foot">TOTENGARNELE © НЕ СУЩЕСТВУЕТ · ВСЁ СИНТЕЗИРОВАНО В БРАУЗЕРЕ · <span>НЕ НАСТОЯЩИЙ КЛУБ</span></div>
+      </div>
+
+      <div class="help" id="help" aria-hidden="true">
+        <div class="help-card">
+          <button class="close" id="helpClose">×</button>
+          <div class="panel-kicker">КАК ЭТО РАБОТАЕТ</div>
+          <h2 class="panel-title">УПРАВЛЕНИЕ</h2>
+          <div class="help-grid">
+            <div><kbd>Space</kbd><span>пауза / продолжить</span></div>
+            <div><kbd>←</kbd><kbd>→</kbd><span>прошлый / следующий трек</span></div>
+            <div><kbd>B</kbd><span>открыть бар</span></div>
+            <div><kbd>T</kbd><span>плейлист</span></div>
+            <div><kbd>1</kbd>…<kbd>8</kbd><span>выпить шот</span></div>
+            <div><kbd>M</kbd><span>выключить звук</span></div>
+            <div><kbd>H</kbd><span>спрятать интерфейс</span></div>
+            <div><kbd>F</kbd><span>полный экран</span></div>
+          </div>
+          <div class="help-note">
+            Вся музыка синтезируется на месте: 13 треков, живая аранжировка, никаких сэмплов.
+            Клик по бару в зале тоже открывает меню. Клик по диджею — следующий трек.
+          </div>
+          <div class="help-note dim">Эффекты бара — временные, складываются до трёх. Экран — не рекомендация.</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
