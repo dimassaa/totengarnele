@@ -1936,6 +1936,15 @@ export class RaveAudio {
     if (has('dark')) { cutoff = Math.min(cutoff, 900); shelf = -4; q = 2; }
     if (has('glitch')) { glitch = true; delay = Math.max(delay, 0.5); chorus = Math.max(chorus, 0.18); }
     if (has('energy')) { shelf = 3.5; delay = Math.max(delay, 0.4); }
+    // The four bar-expansion shots. Cutoff/Q/chorus/delay follow the old
+    // min/max rules; shelf is additive because it is bipolar, and its sum is
+    // bounded so a 12-shot stack cannot gut or spike the high band. The old
+    // lines above stay untouched, so any old-8-only stack is bit-identical.
+    if (has('fairy')) { cutoff = Math.min(cutoff, 5000); chorus = Math.max(chorus, 0.3); delay = Math.max(delay, 0.4); shelf += 1; }
+    if (has('shrimp')) { cutoff = Math.min(cutoff, 3200); q = Math.max(q, 3); chorus = Math.max(chorus, 0.1); delay = Math.max(delay, 0.55); shelf += 3; }
+    if (has('glass')) { cutoff = Math.min(cutoff, 9000); chorus = Math.max(chorus, 0.2); delay = Math.max(delay, 0.35); shelf += 1.5; }
+    if (has('void')) { cutoff = Math.min(cutoff, 700); q = Math.max(q, 2); chorus = Math.max(chorus, 0.1); delay = Math.max(delay, 0.6); shelf -= 5; }
+    shelf = clamp(shelf, -6, 6);
 
     const now = this.ctx.currentTime;
     this.drinkFilter.frequency.setTargetAtTime(cutoff, now, 0.18);
