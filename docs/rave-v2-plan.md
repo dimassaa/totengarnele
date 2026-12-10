@@ -10,9 +10,11 @@ Owner: implement items 1–6 minus tutorial/mobile, plus git, 4 new drinks, and 
 - **R4 — item 5:** mixtape, seed/share, night, guest-DJ markers. Second room deferred.
 - **R5 — item 6:** worklet, tests, PWA. Sprite atlas deferred.
 - **R6 — no listening:** kick acceptance uses numeric thresholds + owner solo A/B.
-- **R7 — parallel plan:** A1, B, C, D, E1 in parallel from `rave-v2`. A2a after A1 merge; A2b after A2a; E2 after A2b + E1. B's 12-card/secret acceptance is re-checked by the controller **after E1 merge** (B guards); shuffle/seed after A2b.
+- **R7 — parallel plan:** A1, B, C, D, E1 in parallel from `rave-v2`. A2a after A1 merge; A2b after A2a; E2 after A2b + E1; C2 after C merge (scene-only; parallel with A2a/A2b/E2). B's 12-card/secret acceptance is re-checked by the controller **after E1 merge** (B guards); shuffle/seed after A2b.
 - **R8 — bar:** 4 drinks (total 12), hidden button removes max-3; cooldowns remain. Split: E1 = drinks + manager; E2 = engine audio coupling.
 - **R9 — no mobile/tutorial.**
+- **R11 — owner addendum (visual).** Task C2 after C: 7 mini screens with per-track unique animations, expanded DJ desk gear, more animated props. Scene-only; parallel with A2a/A2b/E2; no UI/audio.
+- **R12 — screens.** 7 panels, 8 generators, unique per track, low-res offscreen; scene draw ≤ base +1.5 ms at 1600×900.
 - **R10 — docs:** one controller docs commit at integration updates README (12 drinks, keys, unlimited) and IMPROVEMENTS (deferrals/risks).
 
 ## User feedback
@@ -81,6 +83,18 @@ Files: `src/scene/scene.js`, `postfx.js`.
 
 Defaults `nightPhase`/`calm`; cool→warm dawn; 2–3 pyro jets ≤240 particles; calm suppresses lasers/canvas flash/confetti/pyro and reduces shake; crowd/LED animate. No UI/audio.
 
+### C2 — Mini screens, DJ gear, extra props (owner addendum)
+
+Files: `src/scene/scene.js` (optional `palettes.js`).
+
+1. **7 mini screens** (much smaller than the main LED): two flanking the stage, two on the booth, one above the bar, one on the speaker stack, one on the truss. Bezel/glow/`CH 0N`/blinking dot; low-res offscreen (~72×40). 8 generators (equalizer, rings, tunnel, scope/Lissajous, glyph rain, eye, radar, waveform) mapped so all 13 tracks produce unique combinations; animate from step/level/kick/palette.
+2. **DJ desk**: 4 decks or 2 decks+2 CDJs, 4-channel mixer, laptop waveform, 16-pad drum machine, FX unit, rack, spinning fan, headphones, cup, cables; animate platters/pads/faders/laptop/fan.
+3. **More props**: camera drone circling above the crowd with a blinking light; disco ball with rotating dots; 2–3 swaying lamps; `TOTENGARNELE` neon/banner; a shrimp on the bar. At least four new animated props; no duplicate pyro.
+4. Read `nightPhase`/`calm`; calm disables strobe-like flashes. No per-prop shadowBlur; cap particles.
+5. No UI/audio/drinks.
+
+Acceptance: two tracks show different mini animations; DJ desk crop; drone/disco; perf ≤ +1.5 ms; build.
+
 ### D — Tests + PWA
 
 Files: `test/**`, `package.json` (script), `public/manifest.webmanifest`, `sw.js`, `icon*`, `src/pwa.js`.
@@ -122,4 +136,4 @@ Build; `npm test`; browser; kick solo thresholds; gap/release/transition; hooks/
 
 ## Commit list
 
-Plan commit → A1 → A2a → A2b → B → C → D → E1 → E2 → integration docs/final fixes. No main/push.
+Plan commit → A1 → A2a → A2b → B → C → D → E1 → E2 → C2 → integration docs/final fixes. No main/push.
