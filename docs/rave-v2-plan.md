@@ -44,7 +44,7 @@ Files: `src/audio/engine.js`, `tracks.js`, `samples.js`, `public/samples/*`.
 
 Files: `src/audio/engine.js`, `tracks.js`.
 
-1. **Pre-drop 1/8 gap** must silence both the music bus **and the kick bus** (gabber/breakbeat have step-15 kicks). Add a kick gate or skip those steps; fill ends before it; impact lands in the gap.
+1. **Pre-drop 1/8 gap** must silence both the music bus **and the kick bus** (gabber/breakbeat have step-15 kicks). Add a kick gate or skip those steps; the fill ends before it, the gap is fully silent, and the impact/crash lands on the next bar line — not inside the gap.
 2. **Release**: bars 5–6 of first drop (index 4–5) = kick/hats/clap only; no bass/acid/lead; section stays `drop`.
 3. **Transition lives in `applyTrack()`** (the shared seam for auto-advance, `select`, next/prev), not in `next()`: last outro bar opens the filter + delay/reverb tail; new intro gets the impact. `next()` only chooses the index.
 4. No UI.
