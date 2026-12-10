@@ -13,6 +13,29 @@ import { SampleBank } from './samples.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+/**
+ * Kick voicing. The old voice put a full-band 909 sample and a 4.6x pitch
+ * sweep into a hot bus, which read as a dull thud plus a limiter slam.
+ * Measured offline (see the A1 report): bus peak -3.0 dBFS worst case
+ * (under the -2.2 dBFS limiter), 150-400 Hz <= -28 dB below the body band,
+ * beater -4.1..-5.7 dB below the body peak.
+ */
+const KICK_BUS = 0.68;          // bus trim: keeps the 1 ms limiter out of the kick
+const KICK_BODY = 0.55;         // envelope peak per unit velocity
+const KICK_TRI = 0.09;          // 2nd harmonic, was 0.32 with a 2.1x->0.5x sweep
+const KICK_SWEEP_RATIO = 2.2;   // was 4.6x
+const KICK_SWEEP_TIME = 0.05;
+const KICK_TAIL_RATIO = 0.92;
+const KICK_DECAY_MAX = 0.32;
+const KICK_CLICK = 1.68;        // beater gain; after the 6.5 kHz LP it sits ~-4.6 dB under the body
+const KICK_CLICK_TIME = 0.005;
+const KICK_CLICK_ATTACK = 0.0003;
+const KICK_SUB_GAIN = 0.2;
+const KICK_SUB_LP = 140;
+const KICK_SUB_MAX = 0.3;
+/** Fallbacks if the bank meta predates `baseHz`; values measured from the WAV. */
+const KICK_BASE_HZ = { kick909: 38.5, kick808: 50.0 };
+
 const LAYERS = {
   intro: ['kick', 'hat'],
   build: ['kick', 'hat', 'openhat', 'clap', 'bass'],
@@ -96,6 +119,8 @@ export class RaveAudio {
     this.samples = new SampleBank();
     this.openHatVoice = null;
     this._drinkKey = '';
+    this._soloKick = false;
+    this._soloPrev = null;
   }
 
   nextRand() {
@@ -122,7 +147,9 @@ export class RaveAudio {
     this.comp.threshold.value = -14;
     this.comp.knee.value = 10;
     this.comp.ratio.value = 3.2;
-    this.comp.attack.value = 0.004;
+    // 12 ms lets the kick beater through before gain reduction: a 4 ms attack
+    // was flattening the transient and swallowing the sub.
+    this.comp.attack.value = 0.012;
     this.comp.release.value = 0.17;
 
     this.limiter = ctx.createDynamicsCompressor();
@@ -140,8 +167,10 @@ export class RaveAudio {
     this.analyser.smoothingTimeConstant = 0.55;
     this._levelBuf = new Float32Array(this.analyser.fftSize);
 
-    this.comp.connect(this.tape = this._dist(1.18));
-    this.tape.connect(this.limiter);
+    // The 1.18 tape stage was removed: normalising 1.18 -> 1.08 is a no-op and
+    // the shaper only ate headroom. Nothing loads the chain before the limiter
+    // any more, so the kick transient survives.
+    this.comp.connect(this.limiter);
     this.limiter.connect(this.master);
     this.master.connect(this.analyser);
     this.analyser.connect(ctx.destination);
@@ -149,15 +178,23 @@ export class RaveAudio {
     // Kick bypasses the sidechain so it keeps its face. Everything else
     // pumps against it.
     this.kickBus = ctx.createGain();
-    this.kickBus.gain.value = 0.92;
+    this.kickBus.gain.value = KICK_BUS;
     this.kickBus.connect(this.comp);
+
+    // Sidechain low-shelf: sits between the ducked bus and the compressor, so
+    // it carves 110 Hz for the kick without touching the kick itself.
+    this.duckShelf = ctx.createBiquadFilter();
+    this.duckShelf.type = 'lowshelf';
+    this.duckShelf.frequency.value = 110;
+    this.duckShelf.gain.value = 0;
+    this.duckShelf.connect(this.comp);
 
     this.duck = ctx.createGain();
     this.duck.gain.value = 1;
-    this.duck.connect(this.comp);
+    this.duck.connect(this.duckShelf);
 
     // --- music chain ------------------------------------------------------
-    // chorus -> arrangement filter -> drink filter -> shelf -> gate -> duck
+    // chorus -> arrangement filter -> drink filter -> shelf -> gate -> duck -> sidechain shelf
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = 0.9;
 
@@ -276,6 +313,34 @@ export class RaveAudio {
     this.delayFilter.connect(this.delayGain);
     this.delayGain.connect(this.duck);
 
+    // --- kick rumble return ----------------------------------------------
+    // The shared send cannot carry sub: it is high-passed at 240 Hz and ducks
+    // with the music. This dedicated low return takes the kick bus directly,
+    // keeps everything under ~170 Hz and lands on the master, bypassing both
+    // revHP and duck. Low gain on purpose; it is a room, not a sub layer.
+    this.kickRevSend = ctx.createGain();
+    this.kickRevSend.gain.value = 0.12;
+    this.kickRevHP = ctx.createBiquadFilter();
+    this.kickRevHP.type = 'highpass';
+    this.kickRevHP.frequency.value = 28;
+    this.kickRevLP = ctx.createBiquadFilter();
+    this.kickRevLP.type = 'lowpass';
+    this.kickRevLP.frequency.value = 170;
+    this.kickRevConv = ctx.createConvolver();
+    this.kickRevConv.buffer = makeReverb(ctx, 0.65);
+    this.kickRevLP2 = ctx.createBiquadFilter();
+    this.kickRevLP2.type = 'lowpass';
+    this.kickRevLP2.frequency.value = 170;
+    this.kickRevReturn = ctx.createGain();
+    this.kickRevReturn.gain.value = 0.22;
+    this.kickBus.connect(this.kickRevSend);
+    this.kickRevSend.connect(this.kickRevHP);
+    this.kickRevHP.connect(this.kickRevLP);
+    this.kickRevLP.connect(this.kickRevConv);
+    this.kickRevConv.connect(this.kickRevLP2);
+    this.kickRevLP2.connect(this.kickRevReturn);
+    this.kickRevReturn.connect(this.master);
+
     // --- room tone --------------------------------------------------------
     const bed = ctx.createBufferSource();
     bed.buffer = this.brown;
@@ -288,7 +353,13 @@ export class RaveAudio {
     bedGain.gain.value = 0.02;
     bed.connect(bedFilter);
     bedFilter.connect(bedGain);
-    bedGain.connect(this.master);
+    // Separate gate for setSoloKick: bedGain rides an LFO, so zeroing it would
+    // still leak the LFO wobble. This node is a plain 1 -> 0 mute.
+    this.bedGain = bedGain;
+    this.bedSolo = ctx.createGain();
+    this.bedSolo.gain.value = 1;
+    bedGain.connect(this.bedSolo);
+    this.bedSolo.connect(this.master);
     bed.start();
 
     const lfo = ctx.createOscillator();
@@ -736,53 +807,104 @@ export class RaveAudio {
 
   kick(t, o = {}) {
     const { pitch = 47, decay = 0.42, drive = 3, gain = 0.92 } = o;
+    const bodyDecay = Math.min(decay, KICK_DECAY_MAX);
+    const envPeak = gain * KICK_BODY;
+
+    // Sub layer: the bank kick tuned to the track fundamental. Low-passed to
+    // the sub band so the 909 attack (the old 300-800 Hz thump) is gone, and
+    // capped in real time because a playbackRate below 1 stretches the slice.
     if (this.samples.ready) {
       const key = this.track && this.track.kit === '808' ? 'kick808' : 'kick909';
-      this.sampleHit(key, t, { gain: gain * 0.5, lp: 2800, bus: 'kick', maxDur: 0.4 });
+      const hit = this.samples.hit(key);
+      const baseHz = (hit && hit.baseHz) || KICK_BASE_HZ[key];
+      const rate = pitch / baseHz;
+      this.sampleHit(key, t, {
+        gain: KICK_SUB_GAIN,
+        rate,
+        lp: KICK_SUB_LP,
+        bus: 'kick',
+        maxDur: KICK_SUB_MAX * Math.min(1, rate),
+      });
     }
+
     const g = this.ctx.createGain();
-    this._env(g, t, gain, 0.004, decay);
+    this._env(g, t, envPeak, 0.004, bodyDecay);
 
     const o1 = this.ctx.createOscillator();
     o1.type = 'sine';
-    o1.frequency.setValueAtTime(pitch * 4.6, t);
-    o1.frequency.exponentialRampToValueAtTime(pitch, t + 0.055);
-    o1.frequency.exponentialRampToValueAtTime(pitch * 0.86, t + decay * 0.9);
+    o1.frequency.setValueAtTime(pitch * KICK_SWEEP_RATIO, t);
+    o1.frequency.exponentialRampToValueAtTime(pitch, t + KICK_SWEEP_TIME);
+    o1.frequency.exponentialRampToValueAtTime(pitch * KICK_TAIL_RATIO, t + bodyDecay * 0.9);
     o1.connect(g);
 
+    // 2nd harmonic, fixed: the sweeping 2.1x->0.5x triangle was the dull band.
     const o2 = this.ctx.createOscillator();
     o2.type = 'triangle';
-    o2.frequency.setValueAtTime(pitch * 2.1, t);
-    o2.frequency.exponentialRampToValueAtTime(pitch * 0.5, t + decay * 0.7);
+    o2.frequency.setValueAtTime(pitch * 2, t);
+    const hp2 = this.ctx.createBiquadFilter();
+    hp2.type = 'highpass';
+    hp2.frequency.value = 120;
     const g2 = this.ctx.createGain();
-    g2.gain.value = 0.32;
+    g2.gain.value = KICK_TRI;
     o2.connect(g2);
-    g2.connect(g);
+    g2.connect(hp2);
+    hp2.connect(g);
 
-    const shaper = this._dist(drive);
+    // Track drive is authored 2..9; map it into a bounded 1.8..4 so the body
+    // keeps per-track character without the old hard-clip fizz.
+    const shaper = this._dist(Math.min(4, 1.2 + drive * 0.32));
     g.connect(shaper);
     shaper.connect(this.kickBus);
 
     o1.start(t); o2.start(t);
-    o1.stop(t + decay + 0.05); o2.stop(t + decay + 0.05);
-    o1.onended = () => { g.disconnect(); shaper.disconnect(); g2.disconnect(); };
+    o1.stop(t + bodyDecay + 0.05); o2.stop(t + bodyDecay + 0.05);
+    o1.onended = () => { g.disconnect(); shaper.disconnect(); g2.disconnect(); hp2.disconnect(); };
 
-    // transient click so the kick cuts through phone speakers too
-    const click = this._noise(t, 0.012, 0.16 * (0.5 + drive * 0.12));
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 2600;
-    click.out.connect(hp);
-    hp.connect(this.kickBus);
-    click.src.onended = () => { click.out.disconnect(); hp.disconnect(); };
+    // Beater: two decaying sines inside 2-6 kHz instead of a noise burst.
+    // A band-limited tick cannot smear into the 300-800 Hz thump that made the
+    // old click read as a dull smack. The 0.3 ms attack plus the 6.5 kHz LP
+    // keep everything above ~7 kHz at <= -35 dB (no hard edge splatter), and
+    // 5 ms of decay puts the sidebands under 5 kHz.
+    const clickPeak = envPeak * KICK_CLICK;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t);
+    cg.gain.linearRampToValueAtTime(clickPeak, t + KICK_CLICK_ATTACK);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + KICK_CLICK_TIME);
+    const clp = this.ctx.createBiquadFilter();
+    clp.type = 'lowpass';
+    clp.frequency.value = 6500;
+    clp.Q.value = 0.7;
+    const c1 = this.ctx.createOscillator();
+    c1.type = 'sine';
+    c1.frequency.setValueAtTime(3100, t);
+    const c2 = this.ctx.createOscillator();
+    c2.type = 'sine';
+    c2.frequency.setValueAtTime(4700, t);
+    const c1g = this.ctx.createGain();
+    const c2g = this.ctx.createGain();
+    c1g.gain.value = 0.5;
+    c2g.gain.value = 0.5;
+    c1.connect(c1g); c1g.connect(cg);
+    c2.connect(c2g); c2g.connect(cg);
+    cg.connect(clp);
+    clp.connect(this.kickBus);
+    c1.start(t); c2.start(t);
+    c1.stop(t + KICK_CLICK_TIME + 0.01); c2.stop(t + KICK_CLICK_TIME + 0.01);
+    c1.onended = () => { cg.disconnect(); clp.disconnect(); c1g.disconnect(); c2g.disconnect(); };
   }
 
   duckNow(t) {
     const g = this.duck.gain;
     g.cancelScheduledValues(t);
     g.setValueAtTime(1, t);
-    g.linearRampToValueAtTime(0.3, t + 0.012);
-    g.setTargetAtTime(1, t + 0.04, 0.1);
+    g.linearRampToValueAtTime(0.58, t + 0.008);
+    g.setTargetAtTime(1, t + 0.03, 0.08);
+    // Sidechain low-shelf: 110 Hz dips for the kick and is back within ~0.1 s.
+    const s = this.duckShelf.gain;
+    s.cancelScheduledValues(t);
+    s.setValueAtTime(0, t);
+    s.linearRampToValueAtTime(-5, t + 0.012);
+    s.setTargetAtTime(0, t + 0.02, 0.03);
   }
 
   hat(t, { gain = 0.1, open = false, pan = 0 } = {}) {
@@ -819,12 +941,17 @@ export class RaveAudio {
 
   clap(t, gain = 0.4) {
     const kit = this.track && this.track.kit === '808' ? '808' : '909';
+    // Round-robin by bar: deterministic gain/rate so repeats breathe without
+    // the old identical-machine-gun clap.
+    const rr = this.curBar % 4;
+    const rate = 0.97 + rr * 0.02;
+    const vel = 0.93 + rr * 0.03;
     if (this.samples.ready) {
       this.sampleHit(`clap${kit}`, t, {
-        gain: gain * 0.98, rev: 0.5, del: 0.1, hp: 280, maxDur: 0.35,
+        gain: gain * 0.98 * vel, rate, rev: 0.5, del: 0.1, hp: 280, maxDur: 0.35,
       });
     }
-    const tapGain = this.samples.ready ? gain * 0.38 : gain;
+    const tapGain = this.samples.ready ? gain * 0.38 * vel : gain;
     for (let i = 0; i < 3; i++) {
       const tt = t + i * 0.011 + Math.random() * 0.002;
       const { src, out } = this._noise(tt, i === 2 ? 0.16 : 0.02, tapGain * (i === 2 ? 0.75 : 0.6));
@@ -912,8 +1039,12 @@ export class RaveAudio {
 
   tom(t, key = 'tom-mid909', gain = 0.25, pan = 0) {
     if (this.samples.ready) {
+      // Round-robin by bar, deterministic: the old 0.88..1.10 random rate made
+      // fills sound wobbly rather than varied.
+      const rr = this.curBar % 3;
+      const rate = 0.92 + rr * 0.045;
       this.sampleHit(key, t, {
-        gain, rate: 0.88 + Math.random() * 0.22, pan, rev: 0.16, hp: 120, maxDur: 0.6,
+        gain: gain * (0.94 + rr * 0.03), rate, pan, rev: 0.16, hp: 120, maxDur: 0.6,
       });
       return;
     }
@@ -1338,6 +1469,38 @@ export class RaveAudio {
   setVolume(v) {
     this.volume = clamp(v, 0, 1);
     if (this.master) this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+  }
+
+  /**
+   * Solo the kick bus for an owner A/B. Everything outside the kick is ramped
+   * down (music bus and its returns, room-tone bed) and the exact gains that
+   * were live before the solo are restored on release. Idempotent.
+   * @param {boolean} on
+   * @returns {boolean} the solo state after the call
+   */
+  setSoloKick(on) {
+    if (!this.ready) return this._soloKick;
+    const solo = !!on;
+    if (solo === this._soloKick) return this._soloKick;
+    const now = this.ctx.currentTime;
+    if (solo) {
+      this._soloPrev = {
+        bed: this.bedSolo.gain.value,
+        music: this.musicBus.gain.value,
+        rev: this.revReturn.gain.value,
+        delay: this.delayGain.gain.value,
+      };
+    }
+    const to = solo
+      ? { bed: 0.0001, music: 0.0001, rev: 0.0001, delay: 0.0001 }
+      : this._soloPrev;
+    if (!to) return this._soloKick;
+    this.bedSolo.gain.setTargetAtTime(to.bed, now, 0.02);
+    this.musicBus.gain.setTargetAtTime(to.music, now, 0.02);
+    this.revReturn.gain.setTargetAtTime(to.rev, now, 0.02);
+    this.delayGain.gain.setTargetAtTime(to.delay, now, 0.02);
+    this._soloKick = solo;
+    return this._soloKick;
   }
 
   /**

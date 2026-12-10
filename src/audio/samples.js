@@ -35,6 +35,13 @@ export class SampleBank {
     }
   }
 
+  /**
+   * Look up a hit's slice metadata. Kicks also carry `baseHz`, the fundamental
+   * measured from the WAV, so callers can tune the sample to the track instead
+   * of inventing a playbackRate.
+   * @param {string} key
+   * @returns {{start:number, dur:number, baseHz?:number}|null}
+   */
   hit(key) {
     return this.meta ? this.meta.hits[key] : null;
   }
