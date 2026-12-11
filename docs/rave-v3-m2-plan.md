@@ -23,10 +23,12 @@ groove: {
 }
 ```
 
-Engine defaults are exactly the current behaviour (`hatGhost 0.06`,
-`clapGhost 0.22`, `percGhost 0`, `ride 0`, `space 1`, `human 1`), so a missing
-`groove` changes nothing. `space` scales only the existing rev/del sends; it
-does not add effects or change levels beyond those sends.
+Engine defaults are the pre-groove base thresholds (`hatGhost 0.06`,
+`clapGhost 0.22`, `percGhost 0`, `ride 0`, `space 1`, `human 1`). A missing
+`groove` keeps those thresholds and gains the specified build ×1.25 / drop2
+×1.1 boosts; no other behaviour changes. Every authored track carries its own
+values. `space` scales the existing rev/del sends; it does not add effects or
+change levels beyond those sends.
 
 ## Task G — engine consumption (`src/audio/engine.js` only)
 
@@ -62,11 +64,11 @@ does not add effects or change levels beyond those sends.
 | electro | 0.08 | 0.20 | 0.09 | 0 | 1.00 | 1.10 |
 | minimal | 0.03 | 0.10 | 0.02 | 0 | 0.90 | 1.00 |
 | breakbeat | 0.10 | 0.25 | 0.07 | 0.03 | 1.05 | 1.20 |
-| darkdisco | 0.08 | 0.22 | 0.06 | 0.06 | 1.10 | 1.00 |
+| darkdisco | 0.08 | 0.22 | 0.06 | 0 | 1.10 | 1.00 |
 | hell | 0.05 | 0.18 | 0.05 | 0 | 0.90 | 1.00 |
 | hardstyle | 0.06 | 0.20 | 0.04 | 0 | 1.00 | 1.00 |
 
-  `ride` is zero on every 808-kit track because the bank has only `ride909`.
+  `ride` is zero on every 808-kit track (`gabber`, `electro`, `hell`, `hardstyle`, `darkdisco`) because the bank has only `ride909`.
 - Add one test `groove settings stay in a usable range`: every track has all six
   numeric fields within the contract ranges; no extra/missing fields.
 - Do not touch engine.js.
@@ -96,11 +98,12 @@ does not add effects or change levels beyond those sends.
 
 ## Acceptance
 
-- Missing `groove` = old behaviour; defaults match the contract.
+- Missing `groove` = base thresholds plus the specified build/drop2 boosts; defaults match the contract.
 - Per-track values exactly as the table; data test in range.
 - `node --check`, `node --test test/tracks.test.js` (17 tests), `vite build`.
-- Browser: all 13 tracks start, no console errors, level/peak not higher than
-  before; `__rave.audio._groove` matches the current track.
+- Browser: all 13 tracks start, no console errors, the master does not hit
+  the limiter harder than before; enter a drop on a 909 track with `ride > 0`
+  and on an 808 track; `__rave.audio._groove` matches the current track.
 - Listening is the owner's gate; no measurement bench.
 
 ## Risks
@@ -109,4 +112,4 @@ does not add effects or change levels beyond those sends.
   probabilities, drop-only ghost perc/ride, owner listening.
 - `space` changes send depth on every voice. Range 0.85–1.15 only; if the mix
   loses focus, set `space` back to 1 for the offending track.
-- Ride909 on a 909 track only; 808 tracks stay at 0.
+- Ride909 on a 909 track only; all five 808 tracks (including darkdisco) stay at 0.
