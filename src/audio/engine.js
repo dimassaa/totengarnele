@@ -724,7 +724,7 @@ export class RaveAudio {
     const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
     const layers = release ? RELEASE_LAYERS : (LAYERS[sec.name] || LAYERS.intro);
     const stepDur = this.stepDur;
-    // The second drop sits two scale degrees above the first for lead and hook.
+    // The second drop lifts lead and hook by two scale degrees; the first drop has no lead/hook.
     const lift = sec.name === 'drop2' ? SECOND_DROP_LIFT : 0;
     const swing = tr.swing && step % 2 ? stepDur * tr.swing : 0;
     const ts = t + swing;
