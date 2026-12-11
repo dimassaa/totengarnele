@@ -77,9 +77,9 @@ const BASE = {
 export const DRINKS = [
   {
     id: 'neon',
-    name: 'НЕОН-ШОТ',
-    sub: 'краситель «электро»',
-    desc: 'все цвета едут по кругу',
+    name: 'NEON SHOT',
+    sub: 'electro dye',
+    desc: 'all colours ride in circles',
     color: '#ff2ec4',
     dur: 16000,
     cd: 7000,
@@ -92,9 +92,9 @@ export const DRINKS = [
   },
   {
     id: 'double',
-    name: 'ДВОЙНАЯ ДОЗА',
-    sub: 'два бара, два диджея',
-    desc: 'двоится всё, включая реальность',
+    name: 'DOUBLE DOSE',
+    sub: 'two bars, two DJs',
+    desc: 'everything doubles, reality included',
     color: '#8a5cff',
     dur: 15000,
     cd: 8000,
@@ -107,9 +107,9 @@ export const DRINKS = [
   },
   {
     id: 'acid',
-    name: 'КИСЛОТА',
-    sub: 'без сахара',
-    desc: 'комната выгибается наизнанку',
+    name: 'ACID',
+    sub: 'sugar free',
+    desc: 'the room bends inside out',
     color: '#8dff2e',
     dur: 20000,
     cd: 9000,
@@ -124,9 +124,9 @@ export const DRINKS = [
   },
   {
     id: 'dust',
-    name: 'ЛУННАЯ ПЫЛЬ',
-    sub: 'светится изнутри',
-    desc: 'дым становится молоком',
+    name: 'MOON DUST',
+    sub: 'glows from within',
+    desc: 'the smoke turns to milk',
     color: '#bde6ff',
     dur: 18000,
     cd: 8000,
@@ -144,9 +144,9 @@ export const DRINKS = [
   },
   {
     id: 'energy',
-    name: 'ЭНЕРГЕТИК',
-    sub: 'сердце на 200',
-    desc: 'вспышки в такт, зрачки в фокус',
+    name: 'ENERGY',
+    sub: 'heart at 200',
+    desc: 'flashes on the beat, pupils in focus',
     color: '#ffe22e',
     dur: 14000,
     cd: 7000,
@@ -164,9 +164,9 @@ export const DRINKS = [
   },
   {
     id: 'dark',
-    name: 'ТЁМНАЯ МАТЕРИЯ',
-    sub: 'не спрашивай, что внутри',
-    desc: 'пленка проявляется наоборот',
+    name: 'DARK MATTER',
+    sub: 'don\'t ask what\'s inside',
+    desc: 'the film develops in reverse',
     color: '#7a2eff',
     dur: 15000,
     cd: 10000,
@@ -184,9 +184,9 @@ export const DRINKS = [
   },
   {
     id: 'glitch',
-    name: 'ГЛЮК',
-    sub: 'ошибка в матрице',
-    desc: 'кадры рвутся по швам',
+    name: 'GLITCH',
+    sub: 'a glitch in the matrix',
+    desc: 'frames tear at the seams',
     color: '#26e5ff',
     dur: 13000,
     cd: 9000,
@@ -203,9 +203,9 @@ export const DRINKS = [
   },
   {
     id: 'kaleido',
-    name: 'КАЛЕЙДОСКОП',
-    sub: 'десять тысяч креветок',
-    desc: 'зал складывается в мандалу',
+    name: 'KALEIDOSCOPE',
+    sub: 'ten thousand shrimp',
+    desc: 'the room folds into a mandala',
     color: '#1effc3',
     dur: 17000,
     cd: 9000,
@@ -219,15 +219,15 @@ export const DRINKS = [
   },
   {
     id: 'fairy',
-    name: 'ЗЕЛЁНАЯ ФЕЯ',
-    sub: 'абсент, 45 оборотов',
-    desc: 'зал цветёт ведьминым кругом',
+    name: 'GREEN FAIRY',
+    sub: 'absinthe, 45 rpm',
+    desc: 'the room blooms in a fairy ring',
     color: '#39ff88',
     dur: 21000,
     cd: 9000,
     apply(v, env, t) {
       // Deliberately never a full kaleido: at 0.8 the mandala still reads as a
-      // room, and the wobble is what sells "fairy" rather than КАЛЕЙДОСКОП.
+      // room, and the wobble is what sells "fairy" rather than KALEIDOSCOPE.
       v.kaleido += 0.8 * env;
       v.wobble += (0.9 + Math.sin(t * 0.5) * 0.15) * env;
       v.hue += Math.sin(t * 0.45) * 0.4 * env;
@@ -241,16 +241,16 @@ export const DRINKS = [
   },
   {
     id: 'shrimp',
-    name: 'КРОВЬ КРЕВЕТКИ',
-    sub: 'железо и хитин',
-    desc: 'пульс бьёт красным по глазам',
+    name: 'SHRIMP BLOOD',
+    sub: 'iron and chitin',
+    desc: 'the pulse hits your eyes in red',
     color: '#e01b2e',
     dur: 18000,
     cd: 8500,
     apply(v, env, t, state) {
       const p = Math.min(1.3, Math.max(0, (state && state.kickPulse) || 0));
       // Kick-timed, not free-running: the strobe/zoom only flare on the beat,
-      // which keeps this distinct from ЭНЕРГЕТИК's constant brightening.
+      // which keeps this distinct from ENERGY's constant brightening.
       v.tint[0] *= 1 + 0.5 * env;
       v.tint[1] *= 1 - 0.3 * env;
       v.tint[2] *= 1 - 0.35 * env;
@@ -264,15 +264,15 @@ export const DRINKS = [
   },
   {
     id: 'glass',
-    name: 'СТЕКЛЯННЫЙ ГРЕЙ',
-    sub: 'прозрачный, но шумный',
-    desc: 'всё видно насквозь и в решётку',
+    name: 'GLASS GREY',
+    sub: 'transparent but noisy',
+    desc: 'everything shows through, in a grid',
     color: '#dfe6f2',
     dur: 16000,
     cd: 7500,
     apply(v, env) {
       // Ghost + pixel + scan is a combination no other shot uses: frosted pane
-      // rather than the ghost-only ДВОЙНАЯ ДОЗА or the pixel-burst ГЛЮК.
+      // rather than the ghost-only DOUBLE DOSE or the pixel-burst GLITCH.
       v.ghost += 0.75 * env;
       v.pixel += 0.4 * env;
       v.rgb += 0.45 * env;
@@ -285,15 +285,15 @@ export const DRINKS = [
   },
   {
     id: 'void',
-    name: 'ЧЁРНАЯ ДЫРА',
-    sub: 'горизонт событий в стакане',
-    desc: 'свет не возвращается, кадры рвёт',
+    name: 'BLACK HOLE',
+    sub: 'an event horizon in a glass',
+    desc: 'light does not return, frames tear',
     color: '#3b1a52',
     dur: 15000,
     cd: 9500,
     apply(v, env, t) {
       const pull = 0.5 + 0.5 * Math.sin(t * 2.2);
-      // Unlike ТЁМНАЯ МАТЕРИЯ this is only a partial invert with the colour
+      // Unlike DARK MATTER this is only a partial invert with the colour
       // drained out and slices tearing: no grain, no tint, and it pulls the
       // picture inward instead of leaving the framing alone.
       v.invert += (0.45 + pull * 0.2) * env;
@@ -324,7 +324,7 @@ export class EffectsManager {
    * Turning off trims immediately to the newest MAX_ACTIVE shots: with 12
    * active, every drink is rejected by `canDrink` (`active`), so a deferred
    * "next drink trims" path is unreachable and the cap could stay off while
-   * the UI claims `макс. 3`. Cooldown bookkeeping is untouched, so a trimmed
+   * the UI claims `max 3`. Cooldown bookkeeping is untouched, so a trimmed
    * shot cannot be re-drunk before its cd expires.
    */
   setUnlimited(on) {
