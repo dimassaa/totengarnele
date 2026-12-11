@@ -1,6 +1,6 @@
 # TOTENGARNELE
 
-A shrimp rave in the browser: 13 procedural tracks, 12 shots that change the screen and the sound, 7 mini screens mirroring the main LED frame, and several hundred dancing shrimp.
+A shrimp rave in the browser: 16 procedural tracks, 12 shots that change the screen and the sound, 7 mini screens mirroring the main LED frame, and several hundred dancing shrimp.
 
 ![The TOTENGARNELE club mid-drop](docs/shot-club.jpg)
 
@@ -8,7 +8,7 @@ A shrimp rave in the browser: 13 procedural tracks, 12 shots that change the scr
 
 A basement club that lives in one tab. The music is synthesized on the spot, the drums are assembled from MIT/CC0 one-shots, the graphics are drawn on Canvas 2D, and the bar effects run through a WebGL shader. Everything works offline after the first load and installs as a PWA.
 
-- **13 tracks**: hard techno, acid, schranz, gabber, industrial, hard trance, psy, electro, minimal, breakbeat, dark disco, hardcore, hardstyle. Each has its own BPM, key, groove, arrangement, hook and palette.
+- **16 tracks**: hard techno, acid, schranz, gabber, industrial, hard trance, psy, electro, minimal, breakbeat, dark disco, hardcore, hardstyle, hard groove, jungle, progressive trance. Each has its own BPM, key, groove, arrangement, hook and palette.
 - **12 drinks** and a hidden button that removes the 3-effect limit. Every shot changes both the picture and the music.
 - **7 mini screens** (CH 01–07): each shows the same frame as the main LED, with its own crop and zoom. In text mode every panel shows the full frame so the word fits.
 - **~600 shrimp** in the room: 256 px sprites, glasses, glowsticks, phones, a mosh pit, surfers.
@@ -87,6 +87,9 @@ On the deck: `SHUFFLE`, `CALM`, `X`, `REC` (a 5-minute mixtape in `.webm`), `AUT
 | 11 | DARK DISCO / COUNT SQUID | Dark Disco | 124 |
 | 12 | FINAL HELL / SHRIMP CHOIR | Hardcore | 170 |
 | 13 | HARDSTYLE TIDE / TIDE BRIGADE | Hardstyle | 155 |
+| 14 | DUST PUMP / GROOVE SHRIMP | Hard Groove | 146 |
+| 15 | SHRIMP JUNGLE / KRILL COMMANDO | Jungle | 168 |
+| 16 | COLD DAWN / AURORA SHRIMP | Progressive Trance | 136 |
 
 Structure: intro → build → drop → break → build → drop2 → outro. Inside are 16-step patterns, swing, ghost notes, fills, acid mutations every 4 bars, and per-track phrase movement: a `prog` offset transposes the pitched layers in key every four bars, and drop2 lifts lead and hook by two scale degrees; the hook itself is a separate voice that enters only in drop2. Order can be shuffled; seed/order replay via `?seed=&order=&track=`.
 
@@ -136,7 +139,7 @@ src/main.js              boot, render loop, module wiring
 src/ui.js                HUD, 12 drinks, secret, recorder UI, clock
 src/recorder.js          MediaRecorder → webm
 src/pwa.js               SW registration (production)
-src/audio/tracks.js      13 presets, hooks, arrangements
+src/audio/tracks.js      16 presets, hooks, arrangements
 src/audio/engine.js      synthesis, sampler, sequencer, seed/order, mixer
 src/audio/samples.js     drum bank loading
 src/scene/scene.js       club, crowd, 7 mini screens, gear, light

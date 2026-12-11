@@ -117,8 +117,8 @@ const noteGridViolations = (track) => {
 };
 
 describe('track bank', () => {
-  it('contains 13 tracks with unique, non-empty ids', () => {
-    assert.equal(TRACKS.length, 13);
+  it('contains 16 tracks with unique, non-empty ids', () => {
+    assert.equal(TRACKS.length, 16);
     const ids = TRACKS.map((t) => t.id);
     assert.equal(new Set(ids).size, ids.length);
     for (const id of ids) assert.match(id, /^[a-z0-9]+$/);
