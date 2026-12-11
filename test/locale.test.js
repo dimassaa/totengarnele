@@ -16,12 +16,15 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Files shipped to the browser outside `src/`; `null` when absent. */
+/** Shipped files that the recursive `src` JavaScript sweep does not cover. */
 const EXPLICIT_FILES = [
   'index.html',
   'public/manifest.webmanifest',
   'public/sw.js',
   'public/clock-worklet.js',
+  'public/icon.svg',
+  'src/style.css',
+  'src/fonts.css',
 ];
 
 const CYRILLIC = /[\u0400-\u04FF]/;
@@ -60,6 +63,15 @@ describe('locale guard', () => {
     for (const required of ['index.html', 'src/main.js']) {
       assert.ok(files.includes(required), `scan list is missing ${required}`);
     }
+
+    // The document language must match the English-only UI; a stale `lang`
+    // makes screen readers mispronounce the whole page.
+    const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.match(
+      html,
+      /<html\b[^>]*\blang="en"/,
+      'index.html must declare <html lang="en">',
+    );
 
     const violations = [];
     for (const file of files) {
