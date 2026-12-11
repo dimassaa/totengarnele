@@ -54,6 +54,9 @@ const LAYERS = {
  */
 const RELEASE_LAYERS = ['kick', 'hat', 'openhat', 'clap'];
 
+/** The second drop lifts the lead/hook by two scale degrees. */
+const SECOND_DROP_LIFT = 2;
+
 /** 0 = rest, 1 = hit, 2 = accent, 0.5 = ghost */
 function hitAt(pattern, step) {
   const ch = pattern ? pattern[step] : '.';
@@ -115,6 +118,7 @@ export class RaveAudio {
     this.nextTime = 0;
     this.trackBar = 0;
     this.curBar = 0;
+    this._barShift = 0;
     this.curSection = null;
     this.stepDur = 60 / 142 / 4;
     this.grid = [];
@@ -469,6 +473,7 @@ export class RaveAudio {
       this.dR.delayTime.setTargetAtTime(beat * 0.5, this.ctx.currentTime, 0.05);
     }
     this.stepDur = beat / 4;
+    this._barShift = 0;
     this._resetAcid();
     if (!silent && this.playing) {
       const now = this.ctx.currentTime;
@@ -545,6 +550,10 @@ export class RaveAudio {
     const sec = sectionForBar(this.track, this.trackBar);
     this.curSection = sec;
     this.curBar = this.trackBar;
+    // Four-bar phrase movement: each track transposes its pitched layers by an
+    // in-key degree offset, repeated from the start every four bars.
+    const prog = this.track.prog || [0];
+    this._barShift = prog[Math.floor(this.curBar / 4) % prog.length] || 0;
     // One seeded fill variant per fill bar (last bar of build/drop/drop2).
     // Choosing it on the bar line means the RNG sequence — and therefore the
     // variation — is reproducible from `setSeed`.
@@ -715,6 +724,8 @@ export class RaveAudio {
     const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
     const layers = release ? RELEASE_LAYERS : (LAYERS[sec.name] || LAYERS.intro);
     const stepDur = this.stepDur;
+    // The second drop sits two scale degrees above the first for lead and hook.
+    const lift = sec.name === 'drop2' ? SECOND_DROP_LIFT : 0;
     const swing = tr.swing && step % 2 ? stepDur * tr.swing : 0;
     const ts = t + swing;
     const r = this.nextRand();
@@ -795,7 +806,7 @@ export class RaveAudio {
     }
 
     if (layers.includes('bass') && tr.bass.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.bass.notes[step], 0);
+      const midi = degreeToMidi(tr, tr.bass.notes[step] + this._barShift, 0);
       this.bassNote(t, midi, {
         ...tr.bass,
         gain: tr.bass.gain * (0.9 + r * 0.2),
@@ -805,7 +816,7 @@ export class RaveAudio {
 
     const acidNotes = this.acidNotes || (tr.acid ? tr.acid.notes : null);
     if (layers.includes('acid') && tr.acid && acidNotes && acidNotes[step] !== -99) {
-      const midi = degreeToMidi(tr, acidNotes[step], 1);
+      const midi = degreeToMidi(tr, acidNotes[step] + this._barShift, 1);
       this.acidNote(t, midi, {
         ...tr.acid,
         accent: this.acidAcc ? this.acidAcc[step] === 'X' : false,
@@ -818,18 +829,18 @@ export class RaveAudio {
     if (layers.includes('stab') && tr.stab && tr.stab.steps.includes(step)) {
       const chord = tr.stab.chords[this._stabIdx % tr.stab.chords.length];
       this._stabIdx++;
-      const notes = chord.map((d) => degreeToMidi(tr, d, 1));
+      const notes = chord.map((d) => degreeToMidi(tr, d + this._barShift, 1));
       this.stab(t, notes, tr.stab);
     }
     if (step === 0) this._stabIdx = this.curBar % (tr.stab ? tr.stab.chords.length : 1);
 
     if (layers.includes('lead') && tr.lead && tr.lead.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.lead.notes[step], 1);
+      const midi = degreeToMidi(tr, tr.lead.notes[step] + this._barShift + lift, 1);
       this.lead(t, midi, tr.lead);
     }
 
     if (layers.includes('hook') && tr.hook && tr.hook.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.hook.notes[step], 1);
+      const midi = degreeToMidi(tr, tr.hook.notes[step] + this._barShift + lift, 1);
       this.hook(t, midi, tr.hook);
     }
 

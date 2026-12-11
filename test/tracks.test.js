@@ -73,6 +73,18 @@ const patternViolations = (track) => {
   return violations;
 };
 
+/**
+ * Degrees actually played by the pitched layers, including every stab chord
+ * tone; `-99` slots are rests, not pitches.
+ */
+const shiftedDegrees = (track, name) => {
+  const layer = track[name];
+  if (!layer) return [];
+  if (name === 'stab') return (layer.chords || []).flat();
+  if (!Array.isArray(layer.notes)) return [];
+  return layer.notes.filter((degree) => degree !== NO_NOTE);
+};
+
 /** Slot-count and value problems in every authored note grid. */
 const noteGridViolations = (track) => {
   const violations = [];
@@ -283,6 +295,39 @@ describe('degreeToMidi', () => {
             assert.ok(
               Number.isFinite(midi),
               `${track.id}.${name} degree ${degree} octave ${octave} -> ${midi}`,
+            );
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('phrase progressions', () => {
+  it('phrase progressions stay in a playable range', () => {
+    const SHIFTED_LAYERS = ['bass', 'acid', 'stab', 'lead', 'hook'];
+
+    for (const track of TRACKS) {
+      assert.ok(Array.isArray(track.prog), `${track.id}: prog is not an array`);
+      assert.ok(
+        track.prog.length >= 1 && track.prog.length <= 4,
+        `${track.id}: prog length ${track.prog.length}`,
+      );
+
+      for (const entry of track.prog) {
+        assert.ok(Number.isInteger(entry), `${track.id}: prog entry ${entry} is not an integer`);
+        assert.ok(entry >= -3 && entry <= 5, `${track.id}: prog entry ${entry} outside [-3, 5]`);
+
+        for (const name of SHIFTED_LAYERS) {
+          for (const degree of shiftedDegrees(track, name)) {
+            const midi = degreeToMidi(track, degree + entry, 1);
+            assert.ok(
+              Number.isFinite(midi),
+              `${track.id}.${name} degree ${degree}+${entry}: non-finite midi`,
+            );
+            assert.ok(
+              midi >= 0 && midi <= 127,
+              `${track.id}.${name} degree ${degree}+${entry}: midi ${midi} outside [0, 127]`,
             );
           }
         }
