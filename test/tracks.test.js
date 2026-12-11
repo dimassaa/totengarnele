@@ -33,9 +33,9 @@ const GROOVE_RANGES = {
 /** One-bar drum fields; length 0 is legal and silences the voice. */
 const PATTERN_FIELDS = ['kick', 'clap', 'hat', 'openhat', 'snare', 'perc'];
 /** Layers built by `L()`: each carries a one-bar `pat` and a 16-slot `notes`. */
-const NOTE_LAYERS = ['bass', 'acid', 'lead'];
+const NOTE_LAYERS = ['bass', 'acid', 'lead', 'chop', 'arp'];
 
-/** `bass`/`acid`/`lead` entries that exist on this track. */
+/** `bass`/`acid`/`lead`/`chop`/`arp` entries that exist on this track. */
 const layerEntries = (track) =>
   NOTE_LAYERS.filter((name) => track[name]).map((name) => [name, track[name]]);
 
@@ -338,7 +338,7 @@ describe('degreeToMidi', () => {
 
 describe('phrase progressions', () => {
   it('phrase progressions stay in a playable range', () => {
-    const SHIFTED_LAYERS = ['bass', 'acid', 'stab', 'lead', 'hook'];
+    const SHIFTED_LAYERS = ['bass', 'acid', 'stab', 'lead', 'hook', 'chop', 'arp'];
 
     for (const track of TRACKS) {
       assert.ok(Array.isArray(track.prog), `${track.id}: prog is not an array`);

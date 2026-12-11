@@ -39,11 +39,11 @@ const KICK_BASE_HZ = { kick909: 38.5, kick808: 50.0 };
 const LAYERS = {
   intro: ['kick', 'hat'],
   build: ['kick', 'hat', 'openhat', 'clap', 'bass'],
-  drop: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc'],
+  drop: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'chop', 'arp'],
   break: ['pad', 'lead', 'sub'],
   // `hook` is the second melodic signature: it only enters in drop2, over the
   // lead, so the second drop has a new element instead of a repeat.
-  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead', 'hook'],
+  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead', 'hook', 'chop', 'arp'],
   outro: ['kick', 'hat', 'pad'],
 };
 
@@ -666,7 +666,13 @@ export class RaveAudio {
       }
     }
 
-    const padSections = sec.name === 'break' || sec.name === 'outro';
+    // Tracks may opt the pad into the drops; `...this.track.pad` carries the
+    // `supersaw` flag into pad() unchanged. The first drop's release window
+    // stays drums-only even when the pad opts in.
+    const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
+    const padSections = sec.name === 'break' || sec.name === 'outro'
+      || (!release && this.track.pad && this.track.pad.inDrop
+        && (sec.name === 'drop' || sec.name === 'drop2'));
     if (padSections && this.track.pad && sec.index % 2 === 0) {
       const chordIdx = Math.floor(sec.index / 2) % this.track.pad.chords.length;
       const chord = this.track.pad.chords[chordIdx];
@@ -893,6 +899,15 @@ export class RaveAudio {
     if (layers.includes('hook') && tr.hook && tr.hook.notes[step] !== -99) {
       const midi = degreeToMidi(tr, tr.hook.notes[step] + this._barShift + lift, 1);
       this.hook(t, midi, tr.hook);
+    }
+
+    if (layers.includes('chop') && tr.chop && tr.chop.notes[step] !== -99) {
+      const midi = degreeToMidi(tr, tr.chop.notes[step] + this._barShift, 1);
+      this.chop(t, midi, tr.chop);
+    }
+    if (layers.includes('arp') && tr.arp && tr.arp.notes[step] !== -99) {
+      const midi = degreeToMidi(tr, tr.arp.notes[step] + this._barShift, 2);
+      this.arp(t, midi, tr.arp);
     }
 
     const fill = sec.last &&
@@ -1301,6 +1316,8 @@ export class RaveAudio {
   bassNote(t, midi, o) {
     const { dur = 0.12, cut = 500, res = 5, drive = 1.6, gain = 0.22, style = 'roll' } = o;
     const f = midiToFreq(midi);
+    // Funk stabs are short: the pluck leaves a gap instead of a sustained roll.
+    const noteDur = style === 'funk' ? dur * 0.55 : dur;
     const osc = this.ctx.createOscillator();
     osc.type = style === 'sub' ? 'sine' : 'sawtooth';
     osc.frequency.setValueAtTime(f, t);
@@ -1315,13 +1332,20 @@ export class RaveAudio {
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.Q.value = res;
-    const c0 = style === 'reverse' ? cut * 0.35 : cut * 0.75;
-    lp.frequency.setValueAtTime(c0, t);
-    lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + 0.035);
-    lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.06, dur));
+    if (style === 'funk') {
+      // Fast bite then settle: the envelope opens hard for 18 ms.
+      lp.frequency.setValueAtTime(cut * 1.1, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.3, t + 0.018);
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.04, noteDur));
+    } else {
+      const c0 = style === 'reverse' ? cut * 0.35 : cut * 0.75;
+      lp.frequency.setValueAtTime(c0, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + 0.035);
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.06, dur));
+    }
 
     const g = this.ctx.createGain();
-    this._env(g, t, gain, 0.004, dur, 0.05);
+    this._env(g, t, gain, 0.004, noteDur, 0.05);
 
     const shaper = this._dist(drive);
     osc.connect(lp);
@@ -1339,7 +1363,7 @@ export class RaveAudio {
     click.src.onended = () => { click.out.disconnect(); clickHp.disconnect(); };
 
     osc.start(t); sub.start(t);
-    osc.stop(t + dur + 0.08); sub.stop(t + dur + 0.08);
+    osc.stop(t + noteDur + 0.08); sub.stop(t + noteDur + 0.08);
     osc.onended = () => {
       lp.disconnect(); g.disconnect(); shaper.disconnect(); subG.disconnect();
       sends.forEach((n) => n.disconnect());
@@ -1576,6 +1600,91 @@ export class RaveAudio {
     oscs[0].onended = () => {
       lp.disconnect(); colour.disconnect(); g.disconnect(); hp.disconnect();
       extras.forEach((n) => n.disconnect());
+      sends.forEach((n) => n.disconnect());
+    };
+  }
+
+  /**
+   * Chopped-vocal stab: one saw through two parallel band-pass "formants",
+   * then a low-pass tone control. Two formants are enough to read as a vowel
+   * without the cost of a full formant bank.
+   */
+  chop(t, midi, o = {}) {
+    const { formant = 900, tone = 2600, gain = 0.09, dur = 0.16 } = o;
+    const f = midiToFreq(midi);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f, t);
+
+    const bpA = this.ctx.createBiquadFilter();
+    bpA.type = 'bandpass';
+    bpA.frequency.value = formant;
+    bpA.Q.value = 6;
+    const bpB = this.ctx.createBiquadFilter();
+    bpB.type = 'bandpass';
+    bpB.frequency.value = formant * 2.4;
+    bpB.Q.value = 8;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = tone;
+
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, 0.003, dur, 0.05);
+
+    osc.connect(bpA); osc.connect(bpB);
+    bpA.connect(lp); bpB.connect(lp);
+    lp.connect(g);
+    // Keep a little unfiltered saw under the formants so the hit has body.
+    const dry = this.ctx.createGain();
+    dry.gain.value = 0.18;
+    osc.connect(dry); dry.connect(g);
+    g.connect(this.musicBus);
+    const sends = this._send(g, 0.3, 0.18);
+
+    osc.start(t); osc.stop(t + dur + 0.08);
+    osc.onended = () => {
+      bpA.disconnect(); bpB.disconnect(); lp.disconnect(); dry.disconnect();
+      g.disconnect();
+      sends.forEach((n) => n.disconnect());
+    };
+  }
+
+  /**
+   * 16th-note arpeggio pluck: saw plus a slightly detuned square through a
+   * resonant low-pass with a fast falling envelope. The delay send makes the
+   * repeats sit behind the pad instead of on top of it.
+   */
+  arp(t, midi, o = {}) {
+    const { cut = 2600, res = 9, gain = 0.06, dur = 0.08 } = o;
+    const f = midiToFreq(midi);
+    const saw = this.ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(f, t);
+    const square = this.ctx.createOscillator();
+    square.type = 'square';
+    square.frequency.setValueAtTime(f, t);
+    square.detune.value = 7;
+    const squareG = this.ctx.createGain();
+    squareG.gain.value = 0.3;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = res;
+    lp.frequency.setValueAtTime(cut * 1.7, t);
+    lp.frequency.exponentialRampToValueAtTime(cut * 0.5, t + Math.max(0.03, dur));
+
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, 0.002, dur, 0.03);
+
+    saw.connect(lp); square.connect(squareG); squareG.connect(lp);
+    lp.connect(g); g.connect(this.musicBus);
+    const sends = this._send(g, 0.18, 0.28);
+
+    saw.start(t); square.start(t);
+    saw.stop(t + dur + 0.06); square.stop(t + dur + 0.06);
+    saw.onended = () => {
+      lp.disconnect(); g.disconnect(); squareG.disconnect();
       sends.forEach((n) => n.disconnect());
     };
   }

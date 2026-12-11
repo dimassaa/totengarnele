@@ -628,13 +628,13 @@ export const TRACKS = [
     prog: [0, 3, 4, 3],
     palette: 'amber',
     kit: '909',
-    swing: 0.1,
+    swing: 0.12,
     shaker: true,
     rollingToms: true,
     ghostKick: true,
     percSample: 'cowbell909',
     energy: 0.88,
-    groove: { hatGhost: 0.1, clapGhost: 0.24, percGhost: 0.07, ride: 0.04, space: 1, human: 1.1 },
+    groove: { hatGhost: 0.12, clapGhost: 0.26, percGhost: 0.09, ride: 0.04, space: 1, human: 1.15 },
     kick: 'X...x...X...x...',
     kickStyle: { drive: 3.2, decay: 0.4, pitch: 48 },
     hat: 'x.x.x.x.x.x.x.x.',
@@ -642,8 +642,19 @@ export const TRACKS = [
     clap: '....x.......x...',
     perc: '....x..x....x...',
     percType: 'metal',
-    bass: { ...ROLL, cut: 600, res: 5, drive: 2.2, gain: 0.24 },
-    stab: { steps: [2, 6, 10, 14], chords: [[0, 3, 7], [0, 3, 8], [0, 5, 8], [0, 1, 7]], cut: 2000, gain: 0.15 },
+    bass: {
+      ...L([[2, 0], [3, 7], [6, 0], [7, 4], [10, 0], [11, 7], [14, 0], [15, 4]]),
+      cut: 620, res: 7, drive: 2.4, gain: 0.24, style: 'funk',
+    },
+    stab: {
+      steps: [2, 5, 10, 13],
+      chords: [[0, 3, 7], [0, 3, 8], [0, 5, 8], [0, 1, 7]],
+      cut: 1800, gain: 0.15,
+    },
+    chop: {
+      ...L([[0, 0], [3, 7], [6, 4], [10, 0], [13, 7]]),
+      formant: 900, tone: 2600, gain: 0.1, dur: 0.16,
+    },
     hook: {
       ...L([[0, 12], [3, 15], [6, 12], [10, 19], [14, 15]]),
       voice: 'pluck',
@@ -711,7 +722,15 @@ export const TRACKS = [
     perc: '..x...x...x...x.',
     bass: { ...OFFBEAT, cut: 520, res: 4, drive: 1.8, gain: 0.22 },
     stab: { steps: [2, 6, 10, 14], chords: [[0, 3, 7], [0, 5, 8]], cut: 2200, gain: 0.12 },
-    pad: { chords: [[0, 3, 7], [0, 5, 8]], cut: 1200, gain: 0.15 },
+    pad: {
+      chords: [[0, 3, 7], [0, 5, 8], [0, 3, 10], [0, 4, 7]],
+      cut: 1500, gain: 0.14, supersaw: true, inDrop: true,
+    },
+    arp: {
+      ...L([[0, 0], [1, 4], [2, 7], [3, 4], [4, 0], [5, 4], [6, 7], [7, 4],
+        [8, 0], [9, 4], [10, 7], [11, 4], [12, 0], [13, 4], [14, 7], [15, 4]]),
+      cut: 2600, res: 9, gain: 0.055, dur: 0.08,
+    },
     lead: {
       ...L([[0, 12], [4, 15], [8, 19], [12, 15]]),
       tone: 3000,
@@ -726,7 +745,7 @@ export const TRACKS = [
       gain: 0.075,
       dur: 0.2,
     },
-    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 16], ['outro', 8]],
+    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 16], ['build', 4], ['drop2', 16], ['outro', 8]],
   },
 ].map(mk);
 
