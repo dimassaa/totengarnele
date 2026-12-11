@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const NATURAL_ORDER = TRACKS.map((_, i) => i);
-const GUEST_DJS = ['МОЛЛЮСК-303', 'ХОР КРЕВЕТОК', 'DJ ПАНЦИРЬ', 'КРИЛЬ-9', 'ГЛУБИНА 7'];
+const GUEST_DJS = ['MOLLUSK-303', 'SHRIMP CHOIR', 'DJ SHELL', 'KRILL-9', 'DEPTH 7'];
 
 /**
  * localStorage wrapper. A corrupt or blocked store must never break the club;
@@ -219,7 +219,7 @@ async function boot() {
     ui.setShuffle(settings.shuffle);
     updateNextUp();
     if (announce) {
-      ui.toast(settings.shuffle ? 'порядок перемешан · <b>SHUFFLE</b>' : 'порядок по списку');
+      ui.toast(settings.shuffle ? 'order shuffled · <b>SHUFFLE</b>' : 'playlist order');
     }
   }
 
@@ -229,7 +229,7 @@ async function boot() {
     if (scene) scene.calm = settings.calm;
     store.write('calm', settings.calm);
     ui.setCalm(settings.calm);
-    if (announce) ui.toast(settings.calm ? 'спокойный режим · без вспышек' : 'вспышки вернулись');
+    if (announce) ui.toast(settings.calm ? 'calm mode · no flashes' : 'flashes are back');
   }
 
   function setUnlimited(on, announce = true) {
@@ -245,7 +245,7 @@ async function boot() {
     }
     ui.setUnlimited(settings.unlimited);
     if (announce) {
-      ui.toast(settings.unlimited ? 'ОГРАНИЧЕНИЕ СНЯТО · НЕ БЛЕЙМИ НАС' : 'ЛИМИТ 3 ВОЗВРАЩЁН', 3200);
+      ui.toast(settings.unlimited ? 'LIMIT LIFTED · DON\'T BLAME US' : 'LIMIT OF 3 RESTORED', 3200);
     }
   }
 
@@ -257,9 +257,9 @@ async function boot() {
     const text = url.toString();
     try {
       await navigator.clipboard.writeText(text);
-      ui.toast('ссылка на сет скопирована');
+      ui.toast('set link copied');
     } catch {
-      window.prompt('Ссылка на сет', text);
+      window.prompt('Set link', text);
     }
   }
 
@@ -267,11 +267,11 @@ async function boot() {
     if (recorder.isRecording()) return recorder.stop();
     const res = recorder.start(5);
     if (!res.ok) {
-      ui.toast(res.reason === 'recording' ? 'запись уже идёт' : 'запись не поддерживается в этом браузере');
+      ui.toast(res.reason === 'recording' ? 'already recording' : 'recording is not supported in this browser');
       return false;
     }
     ui.setRecording(true, 0);
-    ui.toast('● ЗАПИСЬ · макс. 5 мин', 2600);
+    ui.toast('● REC · 5 min max', 2600);
     return true;
   }
 
@@ -315,7 +315,7 @@ async function boot() {
     }
     if (scene) scene.calm = settings.calm;
     if (link.seed != null || link.order || link.track != null) {
-      ui.toast('сет из ссылки · <b>поехали</b>', 3200);
+      ui.toast('set link loaded · <b>let\'s go</b>', 3200);
     }
   }
 
@@ -339,13 +339,13 @@ async function boot() {
         ui.setPlaying(true);
         ui.setAuto(settings.auto);
         updateNextUp();
-        setTimeout(() => ui.toast('добро пожаловать в <b>ТОТЕНГАРНЕЛЕ</b>', 3200), 400);
-        setTimeout(() => ui.toast('бар слева · <b>B</b> или клик по стойке', 3800), 3800);
+        setTimeout(() => ui.toast('welcome to <b>TOTENGARNELE</b>', 3200), 400);
+        setTimeout(() => ui.toast('bar on the left · <b>B</b> or click the counter', 3800), 3800);
       } catch (err) {
         console.error(err);
         entering = false;
         if (btn) btn.disabled = false;
-        ui.toast('браузер не дал звук — попробуй ещё раз');
+        ui.toast('the browser blocked audio — try again');
       }
     });
   }
@@ -355,8 +355,8 @@ async function boot() {
       const now = performance.now() / 1000;
       const res = effects.drink(drink, now);
       if (!res.ok) {
-        if (res.reason === 'active') ui.toast(`<b>${drink.name}</b> уже в крови`);
-        else ui.toast(`бар делает следующий · ещё <b>${Math.ceil((res.remaining || 0) / 1000)}с</b>`);
+        if (res.reason === 'active') ui.toast(`<b>${drink.name}</b> is already in your blood`);
+        else ui.toast(`the bar is making the next one · <b>${Math.ceil((res.remaining || 0) / 1000)}s</b>`);
         return;
       }
       if (audio.ready) audio.drinkSfx(1);
@@ -367,18 +367,18 @@ async function boot() {
       if (!audio.ready) return;
       const playing = await audio.toggle();
       ui.setPlaying(playing);
-      ui.toast(playing ? 'музыка пошла' : 'пауза · бар не закрывается');
+      ui.toast(playing ? 'music is on' : 'paused · the bar stays open');
     },
     onNext() {
       if (!audio.ready) return;
       stepTrack(1);
-      ui.toast('диджей готовит следующий трек');
+      ui.toast('the DJ cues the next track');
       updateNextUp();
     },
     onPrev() {
       if (!audio.ready) return;
       stepTrack(-1);
-      ui.toast('диджей листает назад');
+      ui.toast('the DJ flips back');
       updateNextUp();
     },
     onSelectTrack(i) {
@@ -402,7 +402,7 @@ async function boot() {
       audio.autoAdvance = settings.auto;
       store.write('auto', settings.auto);
       ui.setAuto(settings.auto);
-      ui.toast(on ? 'автосмена включена' : 'трек будет крутиться по кругу');
+      ui.toast(on ? 'auto-advance on' : 'the track will loop');
     },
     onShuffle: setShuffle,
     onCalm: setCalm,
@@ -474,7 +474,7 @@ async function boot() {
     if (hit === 'bar') ui.toggleBar();
     if (hit === 'dj') {
       stepTrack(1);
-      ui.toast('диджей кивает и меняет пластинку');
+      ui.toast('the DJ nods and changes the record');
       updateNextUp();
     }
   });
@@ -585,7 +585,7 @@ async function boot() {
         if (live.playing) {
           if (!firstSeen) {
             trackNumber += 1;
-            ui.toast(`на сцене <b>${live.track.title}</b> · ${live.track.genre}`, 3000);
+            ui.toast(`on stage <b>${live.track.title}</b> · ${live.track.genre}`, 3000);
           }
           if (trackNumber % 5 === 0) {
             const alias = GUEST_DJS[(trackNumber / 5 - 1) % GUEST_DJS.length];
@@ -613,7 +613,7 @@ async function boot() {
           wasRecording = false;
           ui.setRecording(false);
         }
-        ui.toast(recResult.ok ? 'микстейп сохранён' : 'запись сорвалась · файла нет', 3000);
+        ui.toast(recResult.ok ? 'mixtape saved' : 'recording failed · no file', 3000);
       }
     }
     requestAnimationFrame(frame);
@@ -624,7 +624,7 @@ async function boot() {
 boot().catch((err) => {
   console.error('boot failed', err);
   const l = document.getElementById('loading');
-  if (l) l.textContent = 'ОШИБКА ЗАГРУЗКИ · ОТКРОЙ КОНСОЛЬ';
+  if (l) l.textContent = 'LOAD ERROR · OPEN THE CONSOLE';
 });
 
 // PWA plumbing belongs to Task D; the import is guarded so a dev build and a

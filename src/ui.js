@@ -9,7 +9,7 @@ const SECTION_LABEL = {
   build: 'BUILD',
   drop: 'DROP',
   break: 'BREAK',
-  drop2: 'DROP II',
+  drop2: 'SECOND DROP',
   outro: 'OUTRO',
 };
 
@@ -17,8 +17,8 @@ const SECTION_FLASH = {
   intro: 'INTRO',
   build: 'BUILD',
   drop: 'DROP',
-  break: 'ПЕРЕДЫШКА',
-  drop2: 'ЕЩЁ',
+  break: 'BREAK',
+  drop2: 'SECOND DROP',
   outro: 'OUTRO',
 };
 
@@ -86,7 +86,7 @@ export function createUI(handlers) {
     btn.innerHTML = `
       <span class="dn">${drink.name}</span>
       <span class="ds">${drink.desc}</span>
-      <span class="dm"><b></b><span class="dmeta">${(drink.dur / 1000) | 0} СЕК</span></span>
+      <span class="dm"><b></b><span class="dmeta">${(drink.dur / 1000) | 0} SEC</span></span>
       <span class="timer"><i></i></span>`;
     btn.addEventListener('click', () => handlers.onDrink(drink));
     els.drinks.appendChild(btn);
@@ -181,7 +181,7 @@ export function createUI(handlers) {
   function toggleUI(hide) {
     const hidden = hide ?? !els.ui.classList.contains('hidden');
     els.ui.classList.toggle('hidden', hidden);
-    if (hidden) toast('интерфейс спрятан · <b>H</b> вернуть');
+    if (hidden) toast('UI hidden · <b>H</b> to bring it back');
   }
 
   let muted = false;
@@ -193,12 +193,12 @@ export function createUI(handlers) {
       els.vol.value = '0';
       els.volNum.textContent = '0';
       handlers.onVolume(0);
-      toast('звук выключен · <b>M</b>');
+      toast('sound off · <b>M</b>');
     } else {
       els.vol.value = String(lastVol);
       els.volNum.textContent = String(lastVol);
       handlers.onVolume(lastVol / 100);
-      toast('звук включён');
+      toast('sound on');
     }
   }
 
@@ -319,11 +319,11 @@ export function createUI(handlers) {
       if (state.playing) {
         flashSection(secName);
         const msg = {
-          drop: 'ДРОП · держись за бар',
-          drop2: 'ВТОРОЙ ДРОП · <b>жёстче</b>',
-          break: 'передышка · <b>бар открыт</b>',
-          build: 'разогрев',
-          outro: 'финал · следующий диджей',
+          drop: 'DROP · hold on to the bar',
+          drop2: 'SECOND DROP · <b>harder</b>',
+          break: 'breather · <b>bar is open</b>',
+          build: 'warm-up',
+          outro: 'finale · next DJ',
         }[secName];
         if (msg) toast(msg, 2200);
       }
@@ -370,7 +370,7 @@ export function createUI(handlers) {
         .map(
           (a) =>
             `<div class="fx-chip" data-fx="${a.drink.id}" style="--c:${a.drink.color}">
-               <span class="fx-label"><b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}с</span>
+               <span class="fx-label"><b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}s</span>
                <div class="fx-bar"><i style="width:${a.left * 100}%"></i></div>
              </div>`
         )
@@ -380,7 +380,7 @@ export function createUI(handlers) {
         const chip = els.fxStack.querySelector(`[data-fx="${a.drink.id}"]`);
         if (!chip) return;
         const label = chip.querySelector('.fx-label');
-        if (label) label.innerHTML = `<b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}с`;
+        if (label) label.innerHTML = `<b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}s`;
         const bar = chip.querySelector('.fx-bar i');
         if (bar) bar.style.width = `${a.left * 100}%`;
       });
@@ -396,20 +396,20 @@ export function createUI(handlers) {
       ui.btn.classList.toggle('disabled', !can.ok);
       if (act) {
         ui.timer.style.width = `${act.left * 100}%`;
-        ui.meta.textContent = `АКТИВЕН ${Math.ceil(act.remaining / 1000)} С`;
+        ui.meta.textContent = `ACTIVE ${Math.ceil(act.remaining / 1000)} S`;
       } else if (cd > 0) {
         ui.timer.style.width = `${(1 - cd / drink.cd) * 100}%`;
-        ui.meta.textContent = `ОСТЫВАЕТ ${Math.ceil(cd / 1000)} С`;
+        ui.meta.textContent = `COOLING ${Math.ceil(cd / 1000)} S`;
       } else {
         ui.timer.style.width = '0%';
-        ui.meta.textContent = `${(drink.dur / 1000) | 0} СЕК`;
+        ui.meta.textContent = `${(drink.dur / 1000) | 0} SEC`;
       }
     }
   }
 
   function setPlaying(playing) {
     els.playBtn.classList.toggle('paused', !playing);
-    els.playBtn.title = playing ? 'Пауза (Space)' : 'Продолжить (Space)';
+    els.playBtn.title = playing ? 'Pause (Space)' : 'Resume (Space)';
     els.live.classList.toggle('off', !playing);
   }
 
@@ -431,7 +431,7 @@ export function createUI(handlers) {
 
   function setUnlimited(on) {
     toggleState.unlimited = !!on;
-    els.barLimit.textContent = on ? '∞ БЕЗ ЛИМИТА' : 'макс. 3 эффекта';
+    els.barLimit.textContent = on ? '∞ NO LIMIT' : 'max 3 effects';
     els.secretBtn.classList.toggle('on', on);
     els.secretBtn.textContent = on ? '∞' : '';
   }
@@ -440,14 +440,14 @@ export function createUI(handlers) {
   function setNext(title) {
     if (title === nextTitle) return;
     nextTitle = title;
-    els.next.textContent = title ? `СЛЕДУЮЩИЙ: ${title}` : '';
+    els.next.textContent = title ? `NEXT: ${title}` : '';
   }
 
   let recSecond = -1;
   function setRecording(on, ms = 0) {
     els.recBtn.classList.toggle('on', on);
     if (!on) {
-      els.recBtn.textContent = 'ЗАПИСЬ';
+      els.recBtn.textContent = 'REC';
       recSecond = -1;
       return;
     }

@@ -17,12 +17,12 @@ function formatStamp(date) {
   );
 }
 
-/** Filename-safe version of the track title; keeps Cyrillic, drops punctuation. */
+/** Filename-safe version of the track title; keeps ASCII letters and digits, drops the rest. */
 function slug(title) {
   return (
     String(title || 'mix')
       .toLowerCase()
-      .replace(/[^a-z0-9а-яё]+/gi, '-')
+      .replace(/[^a-z0-9]+/gi, '-')
       .replace(/^-+|-+$/g, '') || 'mix'
   );
 }
