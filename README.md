@@ -116,7 +116,7 @@ Structure: intro → build → drop → break → build → drop2 → outro. Ins
 ## Verification
 
 - `npm test` — 18/18 on Node 26; `npx vite build` builds.
-- PWA: preview, manifest 200, SW active, `rave-v3-1` + runtime caches, and an offline reload works after the preview is stopped.
+- PWA: preview, manifest 200, SW active, `rave-v3-2` + runtime caches, and an offline reload works after the preview is stopped.
 - Browser (Chrome, 1600×900 / 1280×577 / 390×844 for entry): 12 cards, the `∞` secret, 4–6 simultaneous effects, chip scrolling, calm, recorder → “mixtape saved”, night clock, track title, shuffle, seed/order/link, `?noworklet` fallback; the 7 mini screens mirror the main LED on tracks 0 (rings) and 3 (mascot) at 1600×900 and 1280×720.
 - Audio via `MediaRecorder`: drop −16.5 LUFS, peak −2.8 dB; kick solo peak −3.9, 150–400 Hz 9.8 dB below the low end, 2–6 kHz −41 dB, above 7 kHz −50 dB; the build→drop gap is visible in the waveform; `setSoloKick` mutes the room and the returns.
 - Scene: ~4.8 ms per 1600×900 draw in headless software; the post pass costs ~84 ms in software (20 FPS), and it is cheap on a real GPU. The numbers come from headless, not from the target GPU.
@@ -127,7 +127,7 @@ Structure: intro → build → drop → break → build → drop2 → outro. Ins
 - **12 effects / unlimited** — an extreme mode: photosensitivity and performance are the user's responsibility; `CALM` is mandatory.
 - **Mobile layout and tutorial** — out of scope; mobile portrait only crops the scene.
 - **The second room and the sprite atlas** are deferred; details in `IMPROVEMENTS.md`.
-- **The PWA cache** is versioned by hand (`rave-v3-1`); bump it after a deploy or the offline shell stays stale.
+- **The PWA cache** is versioned by hand (`rave-v3-2`); bump it after a deploy or the offline shell stays stale.
 - **Tests** — track invariants and the locale guard; there are no end-to-end or audio tests, and the browser is checked manually.
 - The app license is not declared.
 
