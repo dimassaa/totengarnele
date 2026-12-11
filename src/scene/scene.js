@@ -1374,8 +1374,9 @@ export class ClubScene {
       water.addColorStop(1, this.rgba(pal.ledB, 0.08 * dim));
       lg.fillStyle = water;
       lg.fillRect(0, hy, w, h - hy);
-      const sx = w / 2;
-      const sy = h * 0.58;
+      // Off-centre so the DJ and the wall crops do not hide the signature sun.
+      const sx = w * 0.26;
+      const sy = h * 0.55;
       lg.strokeStyle = this.rgba(pal.ledC, 0.14 * dim);
       lg.lineWidth = 2;
       for (let i = 0; i < 9; i++) {
@@ -1387,7 +1388,7 @@ export class ClubScene {
         lg.stroke();
       }
       // Pulse widens the sun's glow; the disc sits on top of it.
-      const glow = lg.createRadialGradient(sx, sy, 1, sx, sy, h * (0.3 + pulse * 0.12));
+      const glow = lg.createRadialGradient(sx, sy, 1, sx, sy, h * (0.34 + pulse * 0.14));
       glow.addColorStop(0, this.rgba(pal.ledC, 0.4 * dim));
       glow.addColorStop(0.45, this.rgba(pal.ledA, 0.14 * dim));
       glow.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1395,9 +1396,9 @@ export class ClubScene {
       lg.fillRect(0, 0, w, hy);
       lg.fillStyle = this.rgba(pal.ledC, 0.95 * dim);
       lg.beginPath();
-      lg.arc(sx, sy, h * (0.075 + pulse * 0.012), 0, TAU);
+      lg.arc(sx, sy, h * (0.085 + pulse * 0.012), 0, TAU);
       lg.fill();
-      lg.strokeStyle = this.rgba(pal.ledC, 0.55 * dim);
+      lg.strokeStyle = this.rgba(pal.ledC, 0.7 * dim);
       lg.lineWidth = 1.5;
       lg.beginPath();
       lg.moveTo(0, hy);
