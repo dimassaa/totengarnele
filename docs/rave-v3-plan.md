@@ -34,8 +34,13 @@ Files: `src/scene/scene.js` only.
 - `renderMini()` must draw a crop of `this.led` into the panel's 72×40 canvas
   instead of running the eight mini generators.
 - Seven fixed crops, normalized around the crop centre on the LED canvas:
-  `{z, x, y}` with `z` 1.00–1.28 and `x,y` 0.15–0.85. The exact table is in the
-  brief. Crop source is clamped inside the LED so no panel samples black.
+  `{z, x, y}` with `z` 1.00–1.36 and `x,y` 0.15–0.85. The CH06 entry is a
+  centre macro after review found the original 1.24/0.38/0.62 clamped into the
+  same left-bottom view as CH04. Crop source is clamped inside the LED so no
+  panel samples black.
+- The panel shows the offscreen animation at its natural 72×40 aspect, not the
+  wall's 1.62× horizontal stretch. The wall's dark tint and pitch grid are
+  bezel treatment, not animation, and stay wall-only.
 - Calm dims the panel with a translucent black overlay (0.22), matching the
   old calm intent; section dim is already baked into `drawLED`.
 - Delete the now-unused `MINI_MODES` generator code and any helper that only
@@ -90,9 +95,10 @@ Files: `src/audio/tracks.js`, `src/audio/engine.js` only.
   the main LED's current pattern with visibly different framing; switching the
   track changes both the LED and every panel; CH labels/status dot/calm remain;
   no console errors; `node --check` and `vite build` pass.
-- Music: every track has a valid four-entry `prog`; `_barShift` changes every
-  four bars and stays in `[-3, 5]`; `drop2` lead/hook sit two degrees above the
-  same bars of `drop`; the mix does not clip or change level; all 15 tests and
+- Music: every track has a valid four-entry `prog`; `_barShift` is recomputed
+  every four bars and stays in `[-3, 5]`; the `+2` lift is applied to lead/hook
+  only in `drop2` (the first `drop` has no lead/hook to compare against); the
+  mix does not clip or change level; all 15 existing tests plus the new one and
   the build pass. Listening is the owner's gate; no loudness bench this round.
 - No commit to `main`, no push.
 
@@ -110,6 +116,7 @@ Files: `src/audio/tracks.js`, `src/audio/engine.js` only.
 
 The owner explicitly ordered immediate execution and parallel subagents. The
 controller reviewed this plan against the real code before dispatch; the formal
-plan-review subagent gate is waived for this milestone and recorded in the
-ledger. Task reviewers still gate each task, and the milestone gets a final
-whole-branch review plus one fix wave.
+plan-review gate was waived as a hard gate and recorded in the ledger. A
+read-only plan review was still run opportunistically; its findings are
+adjudicated in the ledger. Task reviewers still gate each task, and the
+milestone gets a final whole-branch review plus one fix wave.
