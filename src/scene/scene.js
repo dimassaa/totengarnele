@@ -17,11 +17,22 @@ const smoothstep = (a, b, x) => {
 // Pyro pool size. Fixed at construction so a burst never allocates mid-frame.
 const PYRO_MAX = 240;
 
-// Seven small displays. Repainting 72x40 canvases is far cheaper than running
-// the LED wall generators, and scaling them up keeps the pixel grid crisp.
+// Seven small displays. The 72x40 panels are cheap copies of the already
+// rendered main LED frame, and scaling them up keeps the pixel grid crisp.
 const MINI_W = 72;
 const MINI_H = 40;
-const MINI_MODES = 8;
+
+// Each panel samples the main LED with its own fixed framing: x,y is the
+// normalized crop centre and z the zoom (source width = led.width / z).
+const MINI_CROPS = [
+  { z: 1.00, x: 0.50, y: 0.50 },
+  { z: 1.18, x: 0.20, y: 0.22 },
+  { z: 1.18, x: 0.80, y: 0.78 },
+  { z: 1.28, x: 0.22, y: 0.80 },
+  { z: 1.10, x: 0.78, y: 0.20 },
+  { z: 1.36, x: 0.50, y: 0.50 },
+  { z: 1.24, x: 0.62, y: 0.38 },
+];
 
 // IDs 1/2 flank the LED, 3/4 sit on the booth front face, 5 hangs over the
 // bar, 6 is bolted to the speaker stack and 7 hangs off the truss.
@@ -181,28 +192,13 @@ export class ClubScene {
   }
 
   /**
-   * Paint one of the eight generators into a panel's 72x40 canvas.
-   * mode and phase are derived from the track and the panel, so all 13 tracks
-   * produce a different set of seven animations (plus their own palette).
+   * Paint a fixed crop of the current main LED frame into a panel's 72x40
+   * canvas. state and pal stay in the signature for the caller; the frame is
+   * already mode- and palette-correct and section dim is baked into drawLED.
    */
   renderMini(idx, state, pal) {
     const ctx = this.minis[idx].ctx;
-    const ti = Math.max(0, this.trackIndex);
-    const cycle = Math.floor(ti / 8);
-    // The base walk advances every panel by 5; the second cycle flips the
-    // direction with a panel-dependent offset, so tracks 0..12 all get a
-    // different seven-mode set while every panel still gets a distinct mode.
-    const mode = (ti * 3 + idx * 5 + cycle * 2 * (idx + 1)) % MINI_MODES;
-    const phase = (ti * 0.37 + idx * 0.61 + cycle * 0.29) % 1;
-    const st = clamp(state.stepFloat ?? 0, 0, 1e7);
-    const lvl = clamp(state.level ?? 0.5, 0, 1);
-    const kick = clamp(state.kickPulse ?? 0, 0, 1.2);
-    const sec = state.section?.name || 'intro';
-    const dim = (sec === 'break' ? 0.72 : sec === 'intro' ? 0.84 : 1) * (this.calm ? 0.78 : 1);
-    const a = (v) => clamp(v * dim, 0, 1);
-    const A = pal.ledA;
-    const B = pal.ledB;
-    const C = pal.ledC;
+    const c = MINI_CROPS[idx % MINI_CROPS.length];
     const w = MINI_W;
     const h = MINI_H;
 
@@ -210,217 +206,18 @@ export class ClubScene {
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#050208';
     ctx.fillRect(0, 0, w, h);
-    ctx.textAlign = 'center';
 
-    switch (mode) {
-      case 0: { // equalizer bars
-        ctx.fillStyle = this.col(A, a(0.1));
-        ctx.fillRect(0, 0, w, h);
-        const bars = 12;
-        const bw = w / bars;
-        for (let i = 0; i < bars; i++) {
-          const v = 0.16 + 0.5 * Math.abs(Math.sin(st * 0.22 + i * 0.55 + phase * TAU))
-            + lvl * 0.26 + (i % 4 === 0 ? kick * 0.16 : 0);
-          const bh = clamp(v, 0.06, 1) * h * 0.86;
-          ctx.fillStyle = this.col(i % 3 === 0 ? C : i % 2 ? A : B, a(0.82));
-          ctx.fillRect(i * bw + 0.5, h - bh, bw - 1, bh);
-          ctx.fillStyle = this.col(C, a(0.45));
-          ctx.fillRect(i * bw + 0.5, h - bh, bw - 1, 1.4);
-        }
-        break;
-      }
-      case 1: { // pulse rings
-        // The screen wash and a raised alpha floor keep the thin rings legible
-        // once the 72x40 canvas is upscaled; no single ring may fall under 0.28.
-        ctx.fillStyle = this.col(A, a(0.16));
-        ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 5; i++) {
-          const p = (st * 0.035 + i * 0.2 + phase) % 1;
-          const r = p * w * 0.55;
-          ctx.strokeStyle = this.col(i % 2 ? B : A, a(0.28 + (1 - p) * 0.62));
-          ctx.lineWidth = 1.2 + (1 - p) * 2.4;
-          ctx.beginPath();
-          ctx.arc(w / 2, h / 2, r, 0, TAU);
-          ctx.stroke();
-        }
-        ctx.fillStyle = this.col(C, a(0.7));
-        ctx.beginPath();
-        ctx.arc(w / 2, h / 2, 2 + kick * 2, 0, TAU);
-        ctx.fill();
-        break;
-      }
-      case 2: { // tunnel grid
-        ctx.fillStyle = this.col(A, a(0.15));
-        ctx.fillRect(0, 0, w, h);
-        const cx2 = w / 2 + Math.sin(st * 0.02 + phase * TAU) * 2;
-        const cy2 = h / 2;
-        for (let i = 0; i < 5; i++) {
-          const p = (st * 0.018 + i * 0.2 + phase) % 1;
-          const rw = (1 - p) * w * 0.92 + 3;
-          const rh = (1 - p) * h * 0.94 + 2;
-          ctx.strokeStyle = this.col(i % 2 ? B : A, a(0.32 + (1 - p) * 0.55));
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(cx2 - rw / 2, cy2 - rh / 2, rw, rh);
-        }
-        ctx.strokeStyle = this.col(C, a(0.42));
-        ctx.beginPath();
-        for (let i = 0; i < 4; i++) {
-          const sx = i % 2 ? 1 : -1;
-          const sy = i < 2 ? 1 : -1;
-          ctx.moveTo(cx2, cy2);
-          ctx.lineTo(cx2 + sx * w * 0.44, cy2 + sy * h * 0.45);
-        }
-        ctx.stroke();
-        break;
-      }
-      case 3: { // oscilloscope / Lissajous
-        const am = 2 + (ti % 3);
-        const bm = 3 + (ti % 2);
-        ctx.strokeStyle = this.col(A, a(0.72));
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        for (let i = 0; i <= 36; i++) {
-          const u = (i / 36) * TAU;
-          const x = w / 2 + Math.sin(u * am + phase * TAU + st * 0.09) * w * 0.36;
-          const y = h / 2 + Math.sin(u * bm + phase * TAU * 0.7) * h * 0.34;
-          if (i) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        ctx.stroke();
-        ctx.strokeStyle = this.col(B, a(0.28));
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(w / 2 - w * 0.42, h / 2);
-        ctx.lineTo(w / 2 + w * 0.42, h / 2);
-        ctx.stroke();
-        break;
-      }
-      case 4: { // glyph rain
-        ctx.fillStyle = this.col(A, a(0.18));
-        ctx.fillRect(0, 0, w, h);
-        // Faint column rails give the sparse glyphs a screen structure; they are
-        // static, so nothing here can read as a strobe.
-        ctx.strokeStyle = this.col(B, a(0.12));
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let c = 0; c < 7; c++) {
-          const gx = (c + 0.5) * (w / 7) + 0.5;
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, h);
-        }
-        ctx.stroke();
-        ctx.font = '600 7px "JetBrains Mono", monospace';
-        const chars = '01ТОТЕНГАРНЕЛЕ#$%&';
-        const columns = 7;
-        const drops = this.calm ? 2 : 4;
-        for (let c = 0; c < columns; c++) {
-          const x = (c + 0.5) * (w / columns);
-          const off = (st * (0.35 + c * 0.05) + phase * 30 + c * 13) % (h + 20);
-          for (let k = 0; k < drops; k++) {
-            const y = h - off + k * 8 + 6;
-            if (y < 2 || y > h + 4) continue;
-            const ch = chars[(c * 5 + k * 3 + Math.floor(st * 0.3)) % chars.length];
-            ctx.fillStyle = this.col(k === 0 ? C : c % 2 ? A : B, a(1 - k * 0.16));
-            ctx.fillText(ch, x, y);
-          }
-        }
-        break;
-      }
-      case 5: { // eye
-        ctx.fillStyle = this.col(A, a(0.12));
-        ctx.fillRect(0, 0, w, h);
-        const blink = !this.calm && (st * 0.018 + phase) % 1 > 0.965 ? 0.12 : 1;
-        ctx.save();
-        ctx.translate(w / 2, h / 2);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, w * 0.36, h * 0.42 * blink, 0, 0, TAU);
-        ctx.fillStyle = this.col(C, a(0.82));
-        ctx.fill();
-        const px = Math.sin(st * 0.03 + phase * TAU) * 4;
-        ctx.beginPath();
-        ctx.arc(px, 0, h * 0.24 * blink, 0, TAU);
-        ctx.fillStyle = this.col(A, a(0.95));
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(px, 0, h * 0.11 * blink, 0, TAU);
-        ctx.fillStyle = '#07030c';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.ellipse(px - w * 0.04, -h * 0.06, 2.4, 1.6, -0.5, 0, TAU);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.fill();
-        ctx.restore();
-        ctx.strokeStyle = this.col(A, a(0.4));
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.ellipse(w / 2, h / 2, w * 0.38, h * 0.44, 0, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-      case 6: { // radar
-        ctx.fillStyle = this.col(A, a(0.18));
-        ctx.fillRect(0, 0, w, h);
-        const cx2 = w / 2;
-        const cy2 = h / 2;
-        const rr = Math.min(w, h) * 0.44;
-        for (let i = 1; i <= 3; i++) {
-          ctx.strokeStyle = this.col(B, a(0.42));
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(cx2, cy2, (rr * i) / 3, 0, TAU);
-          ctx.stroke();
-        }
-        const sw = (st * 0.09 + phase * TAU) % TAU;
-        ctx.fillStyle = this.col(A, a(0.4));
-        ctx.beginPath();
-        ctx.moveTo(cx2, cy2);
-        ctx.arc(cx2, cy2, rr, sw - 0.5, sw);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = this.col(C, a(0.88));
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(cx2, cy2);
-        ctx.lineTo(cx2 + Math.cos(sw) * rr, cy2 + Math.sin(sw) * rr);
-        ctx.stroke();
-        for (let i = 0; i < 4; i++) {
-          const ba = i * 1.7 + phase * TAU;
-          const br = rr * (0.3 + (i % 3) * 0.22);
-          const d = Math.cos(sw - ba);
-          if (d < -0.2) continue;
-          ctx.fillStyle = this.col(C, a(0.4 + 0.6 * Math.pow(Math.max(0, d), 4)));
-          ctx.fillRect(cx2 + Math.cos(ba) * br, cy2 + Math.sin(ba) * br, 1.8, 1.8);
-        }
-        break;
-      }
-      default: { // waveform
-        ctx.fillStyle = this.col(A, a(0.06));
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, h / 2);
-        ctx.lineTo(w, h / 2);
-        ctx.stroke();
-        ctx.strokeStyle = this.col(A, a(0.85));
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        for (let i = 0; i <= 28; i++) {
-          const x = (i / 28) * w;
-          const y = h / 2
-            + Math.sin(x * 0.32 + st * 0.7 + phase * TAU) * h * 0.3 * (0.4 + lvl)
-            + Math.sin(x * 0.9 - st * 0.35) * h * 0.07;
-          if (i) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        ctx.stroke();
-        break;
-      }
+    const sw = this.led.width / c.z;
+    const sh = this.led.height / c.z;
+    const sx = clamp(c.x * this.led.width - sw / 2, 0, this.led.width - sw);
+    const sy = clamp(c.y * this.led.height - sh / 2, 0, this.led.height - sh);
+    ctx.drawImage(this.led, sx, sy, sw, sh, 0, 0, w, h);
+
+    // Section dim already comes from drawLED; calm only dims each panel once.
+    if (this.calm) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(0, 0, w, h);
     }
-
-    // faint CRT scanline; no white flashes, even on a drop
-    ctx.fillStyle = 'rgba(255,255,255,0.03)';
-    ctx.fillRect(0, (st * 2) % h, w, 1.5);
   }
 
   drawMiniScreens(g, pal, state, pulse, where) {
