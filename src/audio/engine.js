@@ -48,6 +48,19 @@ const LAYERS = {
 };
 
 /**
+ * Per-track groove contract. These defaults are the pre-groove behaviour, so a
+ * track without `groove` (or with a missing field) sounds exactly as before.
+ */
+export const GROOVE_DEFAULTS = Object.freeze({
+  hatGhost: 0.06,
+  clapGhost: 0.22,
+  percGhost: 0,
+  ride: 0,
+  space: 1,
+  human: 1,
+});
+
+/**
  * Bars 5-6 of the first drop (0-based index 4-5) are a breathing window:
  * drums only, so the second half of the drop has somewhere to go. The
  * section itself stays `drop` for the UI and the arrangement filter.
@@ -113,6 +126,7 @@ export class RaveAudio {
     this.autoAdvance = true;
     this.volume = 0.72;
     this.trackIndex = 0;
+    this._groove = GROOVE_DEFAULTS;
     this.pendingIndex = null;
     this.step = 0;
     this.nextTime = 0;
@@ -466,6 +480,7 @@ export class RaveAudio {
   applyTrack(index, silent = false, at = 0) {
     this.trackIndex = index;
     this.track = TRACKS[index];
+    this._groove = { ...GROOVE_DEFAULTS, ...(this.track.groove || {}) };
     if (this.order) this.orderPos = this.order.indexOf(index);
     const beat = 60 / this.track.bpm;
     if (this.dL) {
@@ -704,11 +719,12 @@ export class RaveAudio {
   }
 
   /**
-   * Seeded micro-timing for hats and percussion: 2-4 ms with a random sign.
-   * The kick never calls this, so it remains the grid anchor.
+   * Seeded micro-timing for hats and percussion: 2-4 ms with a random sign,
+   * scaled by the track's `human` groove factor. The kick never calls this, so
+   * it remains the grid anchor.
    */
   _micro() {
-    const ms = 2 + this.nextRand() * 2;
+    const ms = (2 + this.nextRand() * 2) * this._groove.human;
     return ((this.nextRand() < 0.5 ? -1 : 1) * ms) / 1000;
   }
 
@@ -753,8 +769,26 @@ export class RaveAudio {
     if (layers.includes('openhat') && tr.openhat && hitAt(tr.openhat, step)) {
       this.hat(ts + this._micro(), { gain: 0.13, open: true, pan: rnd(-0.2, 0.2) });
     }
-    if (r < 0.06 && layers.includes('hat')) {
+    // Ghost hat reuses the per-step `r` draw, so the seeded sequence is the
+    // same as before; build and drop2 lift the track's own probability.
+    const hatGhost = this._groove.hatGhost
+      * (sec.name === 'build' ? 1.25 : sec.name === 'drop2' ? 1.1 : 1);
+    if (r < hatGhost && layers.includes('hat')) {
       this.hat(ts + stepDur * 0.5 + this._micro(), { gain: 0.035, open: false, pan: rnd(-0.6, 0.6) });
+    }
+    // Ride909: a quiet offbeat quarter in the drops only. 808 banks keep
+    // groove.ride at 0, and there is deliberately no synth fallback.
+    if (
+      this.samples.ready &&
+      this._groove.ride > 0 &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      !release &&
+      step % 4 === 2 &&
+      this.nextRand() < this._groove.ride
+    ) {
+      this.sampleHit('ride909', t, {
+        gain: 0.045, pan: 0.25, rev: 0.12, hp: 3000, maxDur: 0.3,
+      });
     }
     if (tr.rollingToms && layers.includes('perc') && step % 2 === 0 && this.samples.ready) {
       const key = step % 4 === 0 ? 'tom-low909' : 'tom-mid909';
@@ -794,7 +828,7 @@ export class RaveAudio {
       (sec.name === 'drop' || sec.name === 'drop2') &&
       (step === 2 || step === 6 || step === 10 || step === 14) &&
       hitAt(tr.clap, step) === 0 &&
-      this.nextRand() < 0.22
+      this.nextRand() < this._groove.clapGhost * (sec.name === 'drop2' ? 1.1 : 1)
     ) {
       this.clap(t + stepDur * 0.5 + this._micro(), 0.06 + this.nextRand() * 0.03);
     }
@@ -803,6 +837,23 @@ export class RaveAudio {
     }
     if (layers.includes('perc') && tr.perc && hitAt(tr.perc, step)) {
       this.perc(ts + this._micro(), { type: tr.percType, gain: 0.13 + r * 0.05, pan: rnd(-0.55, 0.55) });
+    }
+    // Extra ghost perc: an off-16th in the drops, never over an authored perc
+    // step and never in the release window. The guard runs first, so a track
+    // with percGhost 0 draws no extra RNG and keeps the old sequence.
+    if (
+      this._groove.percGhost > 0 &&
+      !release &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      layers.includes('perc') &&
+      hitAt(tr.perc, step) === 0 &&
+      this.nextRand() < this._groove.percGhost
+    ) {
+      this.perc(t + stepDur * 0.5 + this._micro(), {
+        type: tr.percType,
+        gain: 0.04 + this.nextRand() * 0.02,
+        pan: rnd(-0.5, 0.5),
+      });
     }
 
     if (layers.includes('bass') && tr.bass.notes[step] !== -99) {
@@ -918,16 +969,17 @@ export class RaveAudio {
 
   _send(node, rev = 0, del = 0) {
     const created = [];
+    const space = this._groove.space;
     if (rev > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = rev;
+      g.gain.value = rev * space;
       node.connect(g);
       g.connect(this.revSend);
       created.push(g);
     }
     if (del > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = del;
+      g.gain.value = del * space;
       node.connect(g);
       g.connect(this.delaySend);
       created.push(g);
