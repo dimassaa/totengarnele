@@ -57,6 +57,14 @@ function rr(ctx, x, y, w, h, r) {
 
 const LED_MODES = ['rings', 'bars', 'eye', 'mascot', 'spiral', 'grid', 'text', 'checker'];
 
+// The three authentic tracks each own a wall mode instead of reusing one by
+// index; everything else keeps the old rotation.
+const LED_BY_TRACK = Object.freeze({
+  dustpump: 'dust',
+  jungle: 'jungle',
+  dawn: 'dawn',
+});
+
 // Which shrimp colour reads best against each room palette.
 const PAL_COLOR = {
   blood: 6, acid: 2, rust: 3, magenta: 9, toxic: 5, violet: 4, teal: 7,
@@ -541,7 +549,7 @@ export class ClubScene {
     this.trackIndex = index;
     this.palette = paletteOf(track);
     this.energy = track.energy ?? 0.8;
-    this.ledMode = LED_MODES[index % LED_MODES.length];
+    this.ledMode = LED_BY_TRACK[track.id] || LED_MODES[index % LED_MODES.length];
     this.djPalette = PAL_COLOR[track.palette] ?? 9;
     this.djSprites = null;
     if (!this.calm) this.spawnConfetti(60);
@@ -1279,6 +1287,129 @@ export class ClubScene {
       lg.fillStyle = this.rgba(pal.ledA, 0.25 + pulse * 0.2);
       const lineW = w * 0.7;
       lg.fillRect((w - lineW) / 2, h * 0.52, lineW, 2);
+    } else if (mode === 'dust') {
+      const cx = w / 2;
+      const cy = h / 2;
+      // Warm haze so the motes sit in amber dust, not on pure black.
+      const wash = lg.createRadialGradient(cx, cy, 2, cx, cy, w * 0.5);
+      wash.addColorStop(0, this.rgba(pal.ledB, 0.2 * dim));
+      wash.addColorStop(0.55, this.rgba(pal.ledA, 0.07 * dim));
+      wash.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = wash;
+      lg.fillRect(0, 0, w, h);
+      // 80 index-derived motes: golden-ratio radius, clock-driven orbit,
+      // inner motes spinning faster so the field reads as a vortex.
+      for (let i = 0; i < 80; i++) {
+        const rf = (i * 0.618034) % 1;
+        const orbit = h * (0.12 + rf * 0.5) * (1 + pulse * 0.08);
+        const a = i * 2.399963 + t * (0.05 + (1 - rf) * 0.09);
+        const s = 1.6 + (1 - rf) * 2.2;
+        lg.fillStyle = this.rgba(i % 3 ? pal.ledA : pal.ledC, (0.35 + rf * 0.55) * dim);
+        lg.fillRect(cx + Math.cos(a) * orbit, cy + Math.sin(a) * orbit * 0.62, s, s);
+      }
+      // Stacked discs fake a soft central burst without a blur pass.
+      for (let i = 0; i < 3; i++) {
+        lg.fillStyle = this.rgba(i === 2 ? pal.ledB : pal.ledC, 0.16 * dim);
+        lg.beginPath();
+        lg.arc(cx, cy, (10 + i * 9) * (1 + pulse * 0.3), 0, TAU);
+        lg.fill();
+      }
+      lg.strokeStyle = this.rgba(pal.ledA, 0.45 * dim);
+      lg.lineWidth = 1.5;
+      lg.beginPath();
+      lg.arc(cx, cy, h * 0.46 * (1 + pulse * 0.02), 0, TAU);
+      lg.stroke();
+    } else if (mode === 'jungle') {
+      lg.fillStyle = this.rgba(pal.ledB, 0.08);
+      lg.fillRect(0, 0, w, h);
+      for (let s = 0; s < 5; s++) {
+        const x0 = w * (0.1 + s * 0.2);
+        const sway = Math.sin(t * 0.03 + s * 1.7) * w * 0.045;
+        const topX = x0 + sway;
+        const topY = h * (0.16 + (s % 3) * 0.09);
+        const qx = x0 + sway * 0.4;
+        const qy = h * 0.55;
+        lg.strokeStyle = this.rgba(pal.ledB, 0.8 * dim);
+        lg.lineWidth = 2.4;
+        lg.beginPath();
+        lg.moveTo(x0, h + 2);
+        lg.quadraticCurveTo(qx, qy, topX, topY);
+        lg.stroke();
+        // Leaves sit on the quadratic at fixed u, rotated to its tangent.
+        for (let l = 0; l < 3; l++) {
+          const u = 0.45 + l * 0.2;
+          const iu = 1 - u;
+          const lx = iu * iu * x0 + 2 * iu * u * qx + u * u * topX;
+          const ly = iu * iu * (h + 2) + 2 * iu * u * qy + u * u * topY;
+          const ang = Math.atan2(2 * iu * (qy - h - 2) + 2 * u * (topY - qy), 2 * iu * (qx - x0) + 2 * u * (topX - qx));
+          lg.beginPath();
+          lg.ellipse(lx, ly, 10 - l * 1.4, 4.2 - l * 0.5, ang + (l % 2 ? 0.9 : -0.9), 0, TAU);
+          lg.fillStyle = this.rgba(l % 2 ? pal.ledA : pal.ledC, (0.55 - l * 0.1) * dim);
+          lg.fill();
+        }
+      }
+      for (let i = 0; i < 12; i++) {
+        const sx = ((i * 0.618034) % 1) * w;
+        const sy = h * (0.08 + ((i * 0.383) % 1) * 0.55) + Math.sin(t * 0.06 + i) * 4;
+        lg.fillStyle = this.rgba(pal.ledC, (0.35 + 0.4 * Math.abs(Math.sin(t * 0.05 + i * 1.3))) * dim);
+        lg.fillRect(sx, sy, 2, 2);
+      }
+      // Slow scan beam sweeping the canopy, brightening with the kick.
+      const by = ((t * 0.03) % 1) * h;
+      lg.fillStyle = this.rgba(pal.ledC, (0.05 + pulse * 0.03) * dim);
+      lg.fillRect(0, by, w, 9);
+      lg.fillStyle = this.rgba(pal.ledA, 0.14 * dim);
+      lg.fillRect(0, by + 4, w, 1.5);
+    } else if (mode === 'dawn') {
+      const hy = h * 0.74;
+      const sky = lg.createLinearGradient(0, 0, 0, hy);
+      sky.addColorStop(0, this.rgba(pal.ledB, 0.1 * dim));
+      sky.addColorStop(0.55, this.rgba(pal.ledB, 0.26 * dim));
+      sky.addColorStop(1, this.rgba(pal.ledA, 0.5 * dim));
+      lg.fillStyle = sky;
+      lg.fillRect(0, 0, w, hy);
+      // Water below the horizon stays colder than the sky.
+      const water = lg.createLinearGradient(0, hy, 0, h);
+      water.addColorStop(0, this.rgba(pal.ledA, 0.22 * dim));
+      water.addColorStop(1, this.rgba(pal.ledB, 0.08 * dim));
+      lg.fillStyle = water;
+      lg.fillRect(0, hy, w, h - hy);
+      const sx = w / 2;
+      const sy = h * 0.58;
+      lg.strokeStyle = this.rgba(pal.ledC, 0.14 * dim);
+      lg.lineWidth = 2;
+      for (let i = 0; i < 9; i++) {
+        const a = -Math.PI * 0.92 + (i / 8) * Math.PI * 0.84;
+        const len = h * (0.18 + 0.12 * Math.abs(Math.sin(t * 0.02 + i * 0.9)));
+        lg.beginPath();
+        lg.moveTo(sx + Math.cos(a) * h * 0.12, sy + Math.sin(a) * h * 0.12);
+        lg.lineTo(sx + Math.cos(a) * (h * 0.12 + len), sy + Math.sin(a) * (h * 0.12 + len));
+        lg.stroke();
+      }
+      // Pulse widens the sun's glow; the disc sits on top of it.
+      const glow = lg.createRadialGradient(sx, sy, 1, sx, sy, h * (0.3 + pulse * 0.12));
+      glow.addColorStop(0, this.rgba(pal.ledC, 0.4 * dim));
+      glow.addColorStop(0.45, this.rgba(pal.ledA, 0.14 * dim));
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = glow;
+      lg.fillRect(0, 0, w, hy);
+      lg.fillStyle = this.rgba(pal.ledC, 0.95 * dim);
+      lg.beginPath();
+      lg.arc(sx, sy, h * (0.075 + pulse * 0.012), 0, TAU);
+      lg.fill();
+      lg.strokeStyle = this.rgba(pal.ledC, 0.55 * dim);
+      lg.lineWidth = 1.5;
+      lg.beginPath();
+      lg.moveTo(0, hy);
+      lg.lineTo(w, hy);
+      lg.stroke();
+      // Broken reflection: short horizontal streaks, tapering with depth.
+      for (let i = 0; i < 7; i++) {
+        const rw = h * 0.34 * (1 - i * 0.12) * (0.7 + 0.3 * Math.abs(Math.sin(t * 0.04 + i * 1.4)));
+        const ry = hy + 4 + i * ((h - hy - 4) / 7);
+        lg.fillStyle = this.rgba(i % 2 ? pal.ledA : pal.ledC, (0.3 - i * 0.032) * dim);
+        lg.fillRect(sx - rw / 2, ry, rw, 1.5);
+      }
     } else {
       const cell = 14;
       for (let yy = 0; yy < h; yy += cell) {
@@ -2155,7 +2286,7 @@ export class ClubScene {
         this.drawAccessories(g, -sh * 0.45, -sh * 0.95, sh, sh, pose, false, true, sf.color);
         g.restore();
         // hands holding the surfer up
-        g.strokeStyle = 'rgba(0,0,0,0.5)';
+        g.strokeStyle = this.rgba(SHRIMP_COLORS[sf.color].dark, 0.6);
         g.lineWidth = 3;
         for (let i = -2; i <= 2; i++) {
           g.beginPath();
