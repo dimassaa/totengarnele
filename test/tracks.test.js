@@ -19,6 +19,16 @@ import {
 const STEP_COUNT = 16;
 const NO_NOTE = -99;
 const SECTION_NAMES = new Set(['intro', 'build', 'drop', 'break', 'drop2', 'outro']);
+/** Six-field groove contract; ranges mirror the engine defaults and the plan. */
+const GROOVE_FIELDS = ['hatGhost', 'clapGhost', 'percGhost', 'ride', 'space', 'human'];
+const GROOVE_RANGES = {
+  hatGhost: [0, 0.2],
+  clapGhost: [0, 0.35],
+  percGhost: [0, 0.15],
+  ride: [0, 0.15],
+  space: [0.85, 1.15],
+  human: [0.7, 1.3],
+};
 
 /** One-bar drum fields; length 0 is legal and silences the voice. */
 const PATTERN_FIELDS = ['kick', 'clap', 'hat', 'openhat', 'snare', 'perc'];
@@ -129,6 +139,29 @@ describe('track bank', () => {
       assert.ok(SCALES[track.scale], `${track.id}: unknown scale ${track.scale}`);
       assert.equal(typeof track.palette, 'string');
       assert.ok(track.palette.length > 0, `${track.id}: palette`);
+    }
+  });
+
+  it('groove settings stay in a usable range', () => {
+    for (const track of TRACKS) {
+      const groove = track.groove;
+      assert.ok(groove && typeof groove === 'object', `${track.id}: groove object`);
+      assert.deepEqual(
+        Object.keys(groove).sort(),
+        [...GROOVE_FIELDS].sort(),
+        `${track.id}: groove fields`,
+      );
+
+      for (const field of GROOVE_FIELDS) {
+        const value = groove[field];
+        const [min, max] = GROOVE_RANGES[field];
+        assert.equal(typeof value, 'number', `${track.id}: ${field} is ${typeof value}`);
+        assert.ok(Number.isFinite(value), `${track.id}: ${field} is not finite`);
+        assert.ok(
+          value >= min && value <= max,
+          `${track.id}: ${field} ${value} outside [${min}, ${max}]`,
+        );
+      }
     }
   });
 
