@@ -189,11 +189,8 @@ function drawAntennae(ctx, pal) {
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.quadraticCurveTo(cx, cy, x1, y1);
-    ctx.strokeStyle = 'rgba(12,6,20,0.6)';
-    ctx.lineWidth = w + 1.8;
-    ctx.stroke();
     ctx.strokeStyle = pal.light;
-    ctx.lineWidth = w;
+    ctx.lineWidth = w + 0.5;
     ctx.stroke();
   }
   ctx.restore();
@@ -419,11 +416,6 @@ function renderBody(pal, pose, tex = SHRIMP_TEX) {
   const hands = handsFor(lean, p.arms);
   drawArm(ctx, pal, -1, hands[0][0], hands[0][1]);
   drawArm(ctx, pal, 1, hands[1][0], hands[1][1]);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.beginPath();
-  ctx.arc(78 + lean * 26, 47, 1.6, 0, TAU);
-  ctx.fill();
 
   return c;
 }

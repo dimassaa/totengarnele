@@ -34,6 +34,10 @@ const MINI_CROPS = [
   { z: 1.24, x: 0.62, y: 0.38 },
 ];
 
+// Text mode shows the whole word, so every panel samples the full frame.
+// Shared and frozen because renderMini runs seven times per frame.
+const FULL_FRAME_CROP = Object.freeze({ z: 1, x: 0.5, y: 0.5 });
+
 // IDs 1/2 flank the LED, 3/4 sit on the booth front face, 5 hangs over the
 // bar, 6 is bolted to the speaker stack and 7 hangs off the truss.
 const MINI_PANELS = [
@@ -198,7 +202,10 @@ export class ClubScene {
    */
   renderMini(idx, state, pal) {
     const ctx = this.minis[idx].ctx;
-    const c = MINI_CROPS[idx % MINI_CROPS.length];
+    // Text mode is the same word in every panel: a full frame keeps it readable.
+    const c = this.ledMode === 'text'
+      ? FULL_FRAME_CROP
+      : MINI_CROPS[idx % MINI_CROPS.length];
     const w = MINI_W;
     const h = MINI_H;
 
@@ -449,7 +456,7 @@ export class ClubScene {
     const tw = g.measureText('TOTENGARNELE').width;
     g.font = '700 6px "JetBrains Mono", monospace';
     g.fillStyle = this.col(pal.ledB, 0.62);
-    g.fillText('КРЕВЕТОЧНЫЙ РЕЙВ · КАЖДУЮ НОЧЬ', x, y + 11);
+    g.fillText('SHRIMP RAVE · EVERY NIGHT', x, y + 11);
     g.fillStyle = '#0b0812';
     g.fillRect(x - 5, y - 16, 3, 6);
     g.fillRect(x + tw + 2, y - 16, 3, 6);
@@ -1030,7 +1037,7 @@ export class ClubScene {
     g.fillStyle = 'rgba(120,255,170,0.85)';
     g.font = '700 11px "JetBrains Mono", monospace';
     g.textAlign = 'center';
-    g.fillText('ВЫХОД', W * 0.825 + 31, H * 0.3 + 15);
+    g.fillText('EXIT', W * 0.825 + 31, H * 0.3 + 15);
     g.restore();
 
     // truss
@@ -1086,16 +1093,6 @@ export class ClubScene {
     pool.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = pool;
     g.fillRect(0, floorY, W, H - floorY);
-
-    // cables
-    g.strokeStyle = 'rgba(0,0,0,0.5)';
-    g.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
-      g.beginPath();
-      g.moveTo(W * (0.1 + i * 0.25), 0);
-      g.bezierCurveTo(W * (0.15 + i * 0.24), H * 0.12, W * (0.05 + i * 0.28), H * 0.2, W * (0.11 + i * 0.23), H * 0.3);
-      g.stroke();
-    }
   }
 
   rgba(hex, a) {
@@ -1266,15 +1263,15 @@ export class ClubScene {
       lg.fillStyle = this.rgba(pal.ledA, 0.12);
       lg.fillRect(0, 0, w, h);
       lg.textAlign = 'center';
-      lg.font = '900 26px Unbounded, sans-serif';
+      lg.font = '900 21px Unbounded, sans-serif';
       lg.fillStyle = this.rgba(pal.ledC, 0.95 * dim);
       lg.fillText('TOTENGARNELE', w / 2, h * 0.46);
       lg.font = '700 12px "JetBrains Mono", monospace';
       lg.fillStyle = this.rgba(pal.ledB, 0.9);
-      lg.fillText('КРЕВЕТОЧНЫЙ РЕЙВ · 18+', w / 2, h * 0.62);
+      lg.fillText('SHRIMP RAVE · 18+', w / 2, h * 0.62);
       lg.font = '700 9px "JetBrains Mono", monospace';
       lg.fillStyle = this.rgba(pal.ledA, 0.7);
-      lg.fillText('СЕГОДНЯ · ВСЮ НОЧЬ · БЕЗ ОСТАНОВКИ', w / 2, h * 0.76);
+      lg.fillText('TONIGHT · ALL NIGHT · NONSTOP', w / 2, h * 0.76);
       if (pulse > 0.55) {
         lg.fillStyle = 'rgba(255,255,255,0.08)';
         lg.fillRect(0, Math.random() * h, w, 3);
@@ -1456,11 +1453,11 @@ export class ClubScene {
     g.shadowColor = pal.ledA;
     g.shadowBlur = 22;
     g.fillStyle = 'rgba(255,240,248,0.96)';
-    g.fillText('БАР', bw * 0.5, y0 + bh * 0.095);
+    g.fillText('BAR', bw * 0.5, y0 + bh * 0.095);
     g.shadowBlur = 0;
     g.font = '700 8px "JetBrains Mono", monospace';
     g.fillStyle = this.rgba(pal.ledB, 0.85);
-    g.fillText('ТОКСИЧНЫЙ ПРИЛИВ', bw * 0.5, y0 + bh * 0.095 + 15);
+    g.fillText('TOXIC TIDE', bw * 0.5, y0 + bh * 0.095 + 15);
     g.restore();
 
     // bartender: upper body behind the counter, shaking something illegal
@@ -1549,12 +1546,12 @@ export class ClubScene {
     g.fillText('TOTENGARNELE', px + pw / 2, py + ph - 26);
     g.font = '700 6px "JetBrains Mono", monospace';
     g.fillStyle = this.rgba(pal.ledB, 0.7);
-    g.fillText('ЖИВЫЕ КРЕВЕТКИ · КАЖДУЮ НОЧЬ', px + pw / 2, py + ph - 13);
+    g.fillText('LIVE SHRIMP · EVERY NIGHT', px + pw / 2, py + ph - 13);
 
     g.font = '700 7px "JetBrains Mono", monospace';
     g.textAlign = 'center';
     g.fillStyle = this.rgba(pal.ledC, 0.35);
-    g.fillText('КРЕВЕТКА · ЛЁД · СТРАХ', bw * 0.5, H - 14);
+    g.fillText('SHRIMP · ICE · FEAR', bw * 0.5, H - 14);
 
     // glasses on the counter
     for (let i = 0; i < 4; i++) {
@@ -1598,7 +1595,7 @@ export class ClubScene {
       g.font = '700 9px "JetBrains Mono", monospace';
       g.textAlign = 'center';
       g.fillStyle = this.rgba(pal.ledC, 0.9);
-      g.fillText('[ ОТКРЫТЬ МЕНЮ · B ]', bw * 0.5, counterY + 72);
+      g.fillText('[ OPEN MENU · B ]', bw * 0.5, counterY + 72);
     }
     g.restore();
   }
