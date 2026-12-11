@@ -10,7 +10,7 @@
  * change every build, so precaching them would be stale by definition.
  */
 
-const VERSION = 'rave-v2-1';
+const VERSION = 'rave-v3-1';
 const PRECACHE_CACHE = VERSION;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 

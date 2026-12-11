@@ -10,7 +10,7 @@ A basement club that lives in one tab. The music is synthesized on the spot, the
 
 - **13 tracks**: hard techno, acid, schranz, gabber, industrial, hard trance, psy, electro, minimal, breakbeat, dark disco, hardcore, hardstyle. Each has its own BPM, key, groove, arrangement, hook and palette.
 - **12 drinks** and a hidden button that removes the 3-effect limit. Every shot changes both the picture and the music.
-- **7 mini screens** (CH 01–07): each shows the same frame as the main LED, with its own crop and zoom.
+- **7 mini screens** (CH 01–07): each shows the same frame as the main LED, with its own crop and zoom. In text mode every panel shows the full frame so the word fits.
 - **~600 shrimp** in the room: 256 px sprites, glasses, glowsticks, phones, a mosh pit, surfers.
 - **A bar, a DJ booth, a drone, a disco ball, lasers, smoke, pyro on drops, and sunrise by 07:00.**
 
@@ -94,13 +94,13 @@ Structure: intro → build → drop → break → build → drop2 → outro. Ins
 
 **Sound.** `src/audio/engine.js` is a lookahead scheduler; steps are tied to `AudioContext.currentTime`, so the lights, mini screens and shrimp read the same grid. Kick: a short body ≤0.32 s, an audible beater around −4…−6 dB below the body, a sample sub layer below 140 Hz, tuned to the key. Drums are a hybrid of synthesis and 25 one-shots from `rave-kit.wav` (808, 909-style, VCSL percussion). The chain includes a sidechain shelf at 110 Hz, a separate kick rumble, a master compressor/limiter, a reverb with pre-delay and EQ, and a ping-pong delay. The arrangement filter closes on builds, the gate cuts the last two beats, and the drop opens the filter over 0.4 s; track transitions use filter/echo and an impact. A background tab uses `clock-worklet.js` (a post every 1024 frames) or the `setInterval` fallback with `?noworklet`. Each track also carries a six-field `groove` (ghost hats, ghost claps, ghost percussion, ride, send space, human micro-timing), so the drums breathe by genre.
 
-**Scene.** `src/scene/scene.js` is an industrial basement: an LED wall, 7 mini screens (CH 01–07) mirroring the main LED frame with their own crop and zoom (no separate generators), two decks and two CDJs, a 4-channel mixer, a drum machine, an FX rack, a laptop, a fan, a drone, a disco ball, swinging lamps, a neon banner and a shrimp at the bar. Shrimp sprites: 12 colours × 6 poses, 256 px bodies, with glasses/glowsticks as separate 4× overlays on per-pose anchors. The night turns to dawn by 07:00; drops fire pyro/CO₂, and `calm` removes lasers, flashes and pyro.
+**Scene.** `src/scene/scene.js` is an industrial basement: an LED wall, 7 mini screens (CH 01–07) mirroring the main LED frame with their own crop and zoom (no separate generators; in text mode all panels show the full frame so the word fits), two decks and two CDJs, a 4-channel mixer, a drum machine, an FX rack, a laptop, a fan, a drone, a disco ball, swinging lamps, a neon banner and a shrimp at the bar. Shrimp sprites: 12 colours × 6 poses, 256 px bodies, with glasses/glowsticks as separate 4× overlays on per-pose anchors. The night turns to dawn by 07:00; drops fire pyro/CO₂, and `calm` removes lasers, flashes and pyro.
 
 **Effects.** `src/scene/postfx.js` is one WebGL shader: warp, wobble, RGB split, ghost, kaleidoscope, pixelate, slice, hue/contrast/tint, scanlines, noise, strobe, vignette. `src/scene/drinks.js` fades parameters in and out and enforces the limit/cooldowns. `audio.setDrinkFx()` drives the music filter, chorus, delay and glitch gate in parallel.
 
 **Interface.** `src/ui.js`/`src/main.js`: 12 cards, the hidden secret, shuffle/next-up, persistence in `localStorage`, a night clock (8×, 03:12→07:00 ≈ 28.5 min), the recorder, the set link, and a guest DJ. `src/pwa.js` + `public/sw.js` provide the offline shell, manifest and icons; `test/tracks.test.js` holds the track invariants, and `test/locale.test.js` guards the shipped files against Cyrillic.
 
-![Mini screens mirroring the main LED: rings and the mascot](docs/shot-minis.jpg)
+![Mini screens mirroring the main LED: rings and the full text frame](docs/shot-minis.jpg)
 
 ## Debug
 
@@ -113,7 +113,7 @@ Structure: intro → build → drop → break → build → drop2 → outro. Ins
 ## Verification
 
 - `npm test` — 18/18 on Node 26; `npx vite build` builds.
-- PWA: preview, manifest 200, SW active, `rave-v2-1` + runtime caches, and an offline reload works after the preview is stopped.
+- PWA: preview, manifest 200, SW active, `rave-v3-1` + runtime caches, and an offline reload works after the preview is stopped.
 - Browser (Chrome, 1600×900 / 1280×577 / 390×844 for entry): 12 cards, the `∞` secret, 4–6 simultaneous effects, chip scrolling, calm, recorder → “mixtape saved”, night clock, track title, shuffle, seed/order/link, `?noworklet` fallback; the 7 mini screens mirror the main LED on tracks 0 (rings) and 3 (mascot) at 1600×900 and 1280×720.
 - Audio via `MediaRecorder`: drop −16.5 LUFS, peak −2.8 dB; kick solo peak −3.9, 150–400 Hz 9.8 dB below the low end, 2–6 kHz −41 dB, above 7 kHz −50 dB; the build→drop gap is visible in the waveform; `setSoloKick` mutes the room and the returns.
 - Scene: ~4.8 ms per 1600×900 draw in headless software; the post pass costs ~84 ms in software (20 FPS), and it is cheap on a real GPU. The numbers come from headless, not from the target GPU.
@@ -124,7 +124,7 @@ Structure: intro → build → drop → break → build → drop2 → outro. Ins
 - **12 effects / unlimited** — an extreme mode: photosensitivity and performance are the user's responsibility; `CALM` is mandatory.
 - **Mobile layout and tutorial** — out of scope; mobile portrait only crops the scene.
 - **The second room and the sprite atlas** are deferred; details in `IMPROVEMENTS.md`.
-- **The PWA cache** is versioned by hand (`rave-v2-1`); bump it after a deploy or the offline shell stays stale.
+- **The PWA cache** is versioned by hand (`rave-v3-1`); bump it after a deploy or the offline shell stays stale.
 - **Tests** — track invariants and the locale guard; there are no end-to-end or audio tests, and the browser is checked manually.
 - The app license is not declared.
 
