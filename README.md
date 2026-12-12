@@ -17,6 +17,15 @@ A basement club that lives in one tab. The music is synthesized on the spot, the
 > [!WARNING]
 > Flashes, strobes and loud sound. If flashing light makes you uncomfortable or can trigger a seizure, do not enter. The `CALM` / `X` button removes flashes, lasers and pyro without leaving the club. More than three effects at once is only available through the secret button; it is a deliberately extreme mode.
 
+## Tech stack
+
+- Vanilla ES modules and Vite 8; no UI framework.
+- Canvas 2D for the club, crowd, LED wall and sprites.
+- Web Audio API for synthesis, samples, buses, sends and the 16th-note clock; AudioWorklet in background tabs with a `setInterval` fallback.
+- WebGL 1 fragment shader for the bar post-effects.
+- PWA: manifest, service worker, offline shell and generated PNG icons.
+- Node.js 20.19+ (or 22.12+) for the dev server and `node:test`.
+
 ## Run
 
 You need Node.js 20.19+ (or 22.12+) and a browser with Web Audio and WebGL.
@@ -157,7 +166,6 @@ docs/                    screenshots
 LICENSE                  MIT
 ```
 
-![The DJ booth](docs/shot-desk.jpg)
 
 ## License
 
