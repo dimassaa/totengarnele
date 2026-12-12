@@ -141,6 +141,33 @@ describe('track bank', () => {
       assert.ok(SCALES[track.scale], `${track.id}: unknown scale ${track.scale}`);
       assert.equal(typeof track.palette, 'string');
       assert.ok(track.palette.length > 0, `${track.id}: palette`);
+
+      // fx.room is optional; when authored it selects one of the four engine
+      // rooms (0 = 1.4 s ... 3 = 4.2 s). Tracks 0-12 carry one, 13-15 keep
+      // the default 2.9 s room.
+      const room = track.fx?.room;
+      if (room !== undefined) {
+        assert.ok(Number.isInteger(room), `${track.id}: room ${room} is not an integer`);
+        assert.ok(room >= 0 && room <= 3, `${track.id}: room ${room} outside [0, 3]`);
+      }
+
+      // Optional kick tail: the body is untouched, the tail is a low sine that
+      // starts halfway through it. Ranges mirror the engine clamps.
+      const { tail, tailGain } = track.kickStyle || {};
+      if (tail !== undefined) {
+        assert.ok(Number.isFinite(tail), `${track.id}: tail ${tail} is not finite`);
+        assert.ok(tail >= 0 && tail <= 0.4, `${track.id}: tail ${tail} outside [0, 0.4]`);
+      }
+      if (tailGain !== undefined) {
+        assert.ok(Number.isFinite(tailGain), `${track.id}: tailGain ${tailGain} is not finite`);
+        assert.ok(tailGain >= 0 && tailGain <= 0.16, `${track.id}: tailGain ${tailGain} outside [0, 0.16]`);
+      }
+    }
+    for (const track of TRACKS.slice(0, 13)) {
+      assert.ok(Number.isInteger(track.fx.room), `${track.id}: old track needs fx.room`);
+    }
+    for (const track of TRACKS.slice(13)) {
+      assert.equal(track.fx.room, undefined, `${track.id}: new track keeps the default room`);
     }
   });
 
@@ -183,13 +210,15 @@ describe('track bank', () => {
           assert.equal(width, STEP_COUNT, `${track.id}.${name} is ${width} steps`);
         }
 
-        // An authored gate is a 16-step (one bar) or 32-step (two bars) mask;
-        // '.' and ' ' mute a step, 'x'/'X' open it.
+        // An authored gate is a 32-step (two-bar) mask; '.' and ' ' mute a
+        // step, 'x'/'X' open it. The engine also accepts a 16-step mask, but
+        // every v4 gate is authored as a two-bar phrase.
         const gate = hookObjectOf(track, name)?.gate;
         if (gate !== undefined) {
           assert.equal(typeof gate, 'string', `${track.id}.${name}.gate is ${typeof gate}`);
-          assert.ok(
-            gate.length === STEP_COUNT || gate.length === 2 * STEP_COUNT,
+          assert.equal(
+            gate.length,
+            2 * STEP_COUNT,
             `${track.id}.${name}.gate has length ${gate.length}`,
           );
           assert.match(gate, /^[.xX ]+$/, `${track.id}.${name}.gate has foreign characters`);

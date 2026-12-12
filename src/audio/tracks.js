@@ -140,7 +140,7 @@ export const TRACKS = [
     // instead of the default first quarter.
     release: [10, 11],
     arrange: [['intro', 4], ['build', 4], ['drop2', 12], ['break', 4], ['build', 2], ['drop', 20], ['outro', 4]],
-    fx: { rev: 1, del: 0.9, riser: true, impact: true, crash: true },
+    fx: { rev: 1, del: 0.9, room: 2, riser: true, impact: true, crash: true },
   },
   {
     id: 'acidtrip',
@@ -199,7 +199,7 @@ export const TRACKS = [
     // is absent from `break` by design (engine LAYERS).
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 6], ['build', 4], ['drop', 16], ['break', 12], ['drop2', 16], ['outro', 6]],
-    fx: { rev: 1.2, del: 1.2, riser: true, impact: true, crash: true },
+    fx: { rev: 1.2, del: 1.2, room: 2, riser: true, impact: true, crash: true },
   },
   {
     id: 'schranz',
@@ -255,7 +255,7 @@ export const TRACKS = [
     hookIn: true,
     brk: { pad: false, lead: false, kick: true },
     arrange: [['intro', 2], ['build', 2], ['drop', 16], ['break', 2], ['build', 2], ['drop2', 16], ['outro', 2]],
-    fx: { rev: 0.85, del: 0.8, riser: true, impact: true, crash: true },
+    fx: { rev: 0.85, del: 0.8, room: 0, riser: true, impact: true, crash: true },
   },
   {
     id: 'gabber',
@@ -272,7 +272,7 @@ export const TRACKS = [
     energy: 1,
     groove: { hatGhost: 0.04, clapGhost: 0.15, percGhost: 0.04, ride: 0, space: 0.88, human: 1 },
     kick: 'X...x...X...x...',
-    kickStyle: { drive: 8, decay: 0.5, pitch: 40 },
+    kickStyle: { drive: 8, decay: 0.5, pitch: 40, tail: 0.18, tailGain: 0.1 },
     hat: 'x.x.x.x.x.x.x.x.',
     openhat: '..x...x...x...x.',
     clap: '....x..x....x..x',
@@ -321,7 +321,7 @@ export const TRACKS = [
     hookIn: true,
     brk: { pad: false, lead: false, kick: true },
     arrange: [['intro', 4], ['build', 2], ['drop', 8], ['break', 2], ['drop2', 16], ['outro', 2]],
-    fx: { rev: 0.8, del: 0.75, riser: true, impact: true, crash: true },
+    fx: { rev: 0.8, del: 0.75, room: 1, riser: true, impact: true, crash: true },
   },
   {
     id: 'totentanz',
@@ -391,7 +391,7 @@ export const TRACKS = [
     // 12-bar break keeps pad and kick but deliberately has no lead.
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 12], ['build', 4], ['drop', 12], ['break', 12], ['drop2', 16], ['outro', 4]],
-    fx: { rev: 1.25, del: 1.1, riser: true, impact: true, crash: true },
+    fx: { rev: 1.25, del: 1.1, room: 0, riser: true, impact: true, crash: true },
   },
   {
     id: 'trance',
@@ -457,10 +457,11 @@ export const TRACKS = [
       gain: 0.075,
       dur: 0.22,
       octave: 2,
+      gate: 'xxxxxxxxxxxxxxxxx.......x.......',
     },
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 16], ['build', 8], ['drop', 16], ['break', 12], ['build', 8], ['drop2', 20], ['outro', 4]],
-    fx: { rev: 1.35, del: 1.2, riser: true, impact: true, crash: true },
+    fx: { rev: 1.35, del: 1.2, room: 3, riser: true, impact: true, crash: true },
   },
   {
     id: 'psy',
@@ -523,7 +524,7 @@ export const TRACKS = [
     hookIn: true,
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 8], ['build', 4], ['drop', 24], ['break', 4], ['build', 4], ['drop2', 24], ['outro', 4]],
-    fx: { rev: 1.15, del: 1.25, riser: true, impact: true, crash: true },
+    fx: { rev: 1.15, del: 1.25, room: 3, riser: true, impact: true, crash: true },
   },
   {
     id: 'electro',
@@ -573,7 +574,7 @@ export const TRACKS = [
     brk: { pad: true, lead: false, kick: true },
     // Long 12-bar mix-out: electro is a DJ tool, not a closer.
     arrange: [['intro', 8], ['build', 4], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 12], ['outro', 12]],
-    fx: { rev: 1, del: 1.35, riser: true, impact: true, crash: true },
+    fx: { rev: 1, del: 1.35, room: 1, riser: true, impact: true, crash: true },
   },
   {
     id: 'minimal',
@@ -604,7 +605,7 @@ export const TRACKS = [
     percType: 'wood',
     // Subtraction: one sub pulse under the sparse kit. The 260 Hz cut keeps
     // the sine fundamental as the only low information.
-    bass: { ...L([[2, 0], [6, 0], [10, 0], [14, 0]]), cut: 260, res: 3, drive: 1.4, gain: 0.22, style: 'sub' },
+    bass: { ...L([[2, 0], [6, 3], [10, 0], [14, 7]]), cut: 260, res: 3, drive: 1.4, gain: 0.22, style: 'sub' },
     pad: { chords: [[0, 3, 7, 10]], cut: 600, gain: 0.1 },
     // One-note quarter pulse with an octave answer: the gap is the motif.
     // No lead and no stab. The primary pulse enters with the first drop;
@@ -617,6 +618,7 @@ export const TRACKS = [
       gain: 0.07,
       dur: 0.2,
       octave: 1,
+      gate: 'xxxxxxxxxxxxxxxx...x...........x',
     },
     // drop2 answers the octave with the flat seventh instead of repeating it.
     hookB: {
@@ -634,7 +636,7 @@ export const TRACKS = [
     // 5-6, so the release lands mid-drop instead of the first quarter.
     release: [10, 11],
     arrange: [['intro', 24], ['build', 8], ['drop', 24], ['break', 8], ['build', 8], ['drop2', 16], ['outro', 12]],
-    fx: { rev: 1.1, del: 1, riser: true, impact: true, crash: true },
+    fx: { rev: 1.1, del: 1, room: 0, riser: true, impact: true, crash: true },
   },
   {
     id: 'breakbeat',
@@ -687,13 +689,14 @@ export const TRACKS = [
       gain: 0.08,
       dur: 0.16,
       octave: 2,
+      gate: 'xxxxxxxxxxxxxxxxx......x.....x..',
     },
     hookIn: true,
     // No opening build: the intro slams into the drop, and the break keeps
     // pad and kick but no lead.
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 8], ['drop', 12], ['break', 8], ['build', 4], ['drop2', 16], ['outro', 8]],
-    fx: { rev: 0.95, del: 1.15, riser: true, impact: true, crash: true },
+    fx: { rev: 0.95, del: 1.15, room: 1, riser: true, impact: true, crash: true },
   },
   {
     id: 'darkdisco',
@@ -757,6 +760,7 @@ export const TRACKS = [
       gain: 0.08,
       dur: 0.24,
       octave: 1,
+      gate: 'xxxxxxxxxxxxxxxxx..x..x..x..x...',
     },
     hookIn: true,
     brk: { pad: true, lead: false, kick: true },
@@ -764,7 +768,7 @@ export const TRACKS = [
     // default bars 5-6.
     release: [8, 9],
     arrange: [['intro', 16], ['build', 4], ['drop', 20], ['break', 4], ['build', 4], ['drop2', 20], ['outro', 12]],
-    fx: { rev: 1.2, del: 1, riser: true, impact: true, crash: true },
+    fx: { rev: 1.2, del: 1, room: 2, riser: true, impact: true, crash: true },
   },
   {
     id: 'hell',
@@ -781,7 +785,7 @@ export const TRACKS = [
     energy: 1,
     groove: { hatGhost: 0.05, clapGhost: 0.18, percGhost: 0.05, ride: 0, space: 0.9, human: 1 },
     kick: 'X...x...X...x...',
-    kickStyle: { drive: 9, decay: 0.52, pitch: 38 },
+    kickStyle: { drive: 9, decay: 0.52, pitch: 38, tail: 0.16, tailGain: 0.1 },
     hat: 'x.xxx.x.x.xxx.x.',
     openhat: '..x...x...x...x.',
     clap: '....x.......x...',
@@ -843,7 +847,7 @@ export const TRACKS = [
     // A 2-bar break is a hole, not a breakdown; the kick keeps the pulse.
     brk: { pad: true, lead: false, kick: true },
     arrange: [['intro', 4], ['build', 4], ['drop', 16], ['break', 2], ['drop2', 20], ['outro', 4]],
-    fx: { rev: 0.85, del: 0.8, riser: true, impact: true, crash: true },
+    fx: { rev: 0.95, del: 0.7, room: 1, riser: true, impact: true, crash: true },
   },
   {
     id: 'hardstyle',
@@ -859,7 +863,7 @@ export const TRACKS = [
     percSample: 'cowbell909',
     energy: 0.93,
     groove: { hatGhost: 0.06, clapGhost: 0.2, percGhost: 0.04, ride: 0, space: 1, human: 1 },
-    kickStyle: { drive: 5, decay: 0.5, pitch: 42 },
+    kickStyle: { drive: 5, decay: 0.5, pitch: 42, tail: 0.2, tailGain: 0.09 },
     hat: 'x.x.x.x.x.x.x.x.',
     openhat: '..x...x...x...x.',
     clap: '....x.......x...',
@@ -911,7 +915,7 @@ export const TRACKS = [
     // Euphoric 16-bar breakdown with pad and lead; the break keeps all three.
     brk: { pad: true, lead: true, kick: true },
     arrange: [['intro', 8], ['build', 4], ['drop', 12], ['break', 16], ['build', 8], ['drop2', 16], ['outro', 4]],
-    fx: { rev: 1.25, del: 0.9, riser: true, impact: true, crash: true },
+    fx: { rev: 1.25, del: 0.9, room: 2, riser: true, impact: true, crash: true },
   },
   {
     id: 'dustpump',
@@ -958,7 +962,7 @@ export const TRACKS = [
       gain: 0.08,
       dur: 0.13,
     },
-    arrange: [['intro', 4], ['build', 4], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 16], ['outro', 8]],
+    arrange: [['intro', 4], ['build', 2], ['drop', 16], ['break', 4], ['build', 2], ['drop2', 12], ['outro', 4]],
   },
   {
     id: 'jungle',
