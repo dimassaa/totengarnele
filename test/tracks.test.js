@@ -182,6 +182,18 @@ describe('track bank', () => {
         for (const width of widths) {
           assert.equal(width, STEP_COUNT, `${track.id}.${name} is ${width} steps`);
         }
+
+        // An authored gate is a 16-step (one bar) or 32-step (two bars) mask;
+        // '.' and ' ' mute a step, 'x'/'X' open it.
+        const gate = hookObjectOf(track, name)?.gate;
+        if (gate !== undefined) {
+          assert.equal(typeof gate, 'string', `${track.id}.${name}.gate is ${typeof gate}`);
+          assert.ok(
+            gate.length === STEP_COUNT || gate.length === 2 * STEP_COUNT,
+            `${track.id}.${name}.gate has length ${gate.length}`,
+          );
+          assert.match(gate, /^[.xX ]+$/, `${track.id}.${name}.gate has foreign characters`);
+        }
       }
     }
   });

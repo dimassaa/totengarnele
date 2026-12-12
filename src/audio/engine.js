@@ -322,7 +322,11 @@ export class RaveAudio {
     this.revLP.type = 'lowpass';
     this.revLP.frequency.value = 6800;
     this.conv = ctx.createConvolver();
-    this.conv.buffer = makeReverb(ctx, 2.9);
+    // Four precomputed rooms; applyTrack picks one from fx.room (default 2 =
+    // the previous 2.9 s IR). Building them here keeps the switch allocation
+    // free at a bar boundary.
+    this.roomIRs = [1.4, 2.2, 2.9, 4.2].map((s) => makeReverb(ctx, s));
+    this.conv.buffer = this.roomIRs[2];
     this.revReturn = ctx.createGain();
     this.revReturn.gain.value = 0.38;
     this.revSend.connect(this.revPre);
@@ -480,6 +484,14 @@ export class RaveAudio {
   applyTrack(index, silent = false, at = 0) {
     this.trackIndex = index;
     this.track = TRACKS[index];
+    // Per-track room size: 0 = 1.4 s ... 3 = 4.2 s. Default 2 keeps the old
+    // 2.9 s tail for every track that does not author fx.room. Comparing the
+    // buffer first avoids truncating the room tail on a same-room transition.
+    if (this.conv && this.roomIRs) {
+      const r = Number.isFinite(this.track.fx?.room) ? clamp(this.track.fx.room, 0, 3) | 0 : 2;
+      const next = this.roomIRs[r];
+      if (this.conv.buffer !== next) this.conv.buffer = next;
+    }
     this._groove = { ...GROOVE_DEFAULTS, ...(this.track.groove || {}) };
     if (this.order) this.orderPos = this.order.indexOf(index);
     const beat = 60 / this.track.bpm;
@@ -919,7 +931,18 @@ export class RaveAudio {
       this.lead(t, midi, tr.lead);
     }
 
-    if (hookOn && hookData && Array.isArray(hookData.notes) && hookData.notes[step] !== -99) {
+    // Per-step gate: '.' and ' ' mute the step. A 16-char gate repeats every
+    // bar; a 32-char gate runs over two bars. No gate = current behavior.
+    const gate = hookData ? hookData.gate : undefined;
+    let gateOpen = true;
+    if (typeof gate === 'string' && gate.length) {
+      const gi = gate.length >= 32
+        ? ((this.curBar % 2) * 16 + step) % gate.length
+        : step % gate.length;
+      gateOpen = gate[gi] !== '.' && gate[gi] !== ' ';
+    }
+
+    if (gateOpen && hookOn && hookData && Array.isArray(hookData.notes) && hookData.notes[step] !== -99) {
       const midi = degreeToMidi(
         tr,
         hookData.notes[step] + this._barShift + lift,
@@ -1098,7 +1121,9 @@ export class RaveAudio {
   }
 
   kick(t, o = {}) {
-    const { pitch = 47, decay = 0.42, drive = 3, gain = 0.92 } = o;
+    const {
+      pitch = 47, decay = 0.42, drive = 3, gain = 0.92, tail = 0, tailGain = 0.10,
+    } = o;
     const bodyDecay = Math.min(decay, KICK_DECAY_MAX);
     const envPeak = gain * KICK_BODY;
 
@@ -1151,6 +1176,32 @@ export class RaveAudio {
     o1.start(t); o2.start(t);
     o1.stop(t + bodyDecay + 0.05); o2.stop(t + bodyDecay + 0.05);
     o1.onended = () => { g.disconnect(); shaper.disconnect(); g2.disconnect(); hp2.disconnect(); };
+
+    // Additive tail: a low sine starts halfway through the body and decays over
+    // `tail`. Default 0 leaves the A1 click/body untouched; the ranges are
+    // clamped so bad track data cannot produce a runaway sub note.
+    const tailSec = clamp(Number.isFinite(tail) ? tail : 0, 0, 0.4);
+    const tailAmp = clamp(Number.isFinite(tailGain) ? tailGain : 0.10, 0, 0.16);
+    if (tailSec > 0) {
+      const tt = t + bodyDecay * 0.5;
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, tt);
+      tg.gain.linearRampToValueAtTime(tailAmp, tt + 0.008);
+      // Keep the decay event after the 8 ms attack even for a very short tail.
+      tg.gain.exponentialRampToValueAtTime(0.0001, tt + Math.max(tailSec, 0.009));
+      const tlp = this.ctx.createBiquadFilter();
+      tlp.type = 'lowpass';
+      tlp.frequency.value = 180;
+      const to = this.ctx.createOscillator();
+      to.type = 'sine';
+      to.frequency.setValueAtTime(pitch * 0.5, tt);
+      to.connect(tlp);
+      tlp.connect(tg);
+      tg.connect(this.kickBus);
+      to.start(tt);
+      to.stop(tt + tailSec + 0.05);
+      to.onended = () => { tg.disconnect(); tlp.disconnect(); to.disconnect(); };
+    }
 
     // Beater: two decaying sines inside 2-6 kHz instead of a noise burst.
     // A band-limited tick cannot smear into the 300-800 Hz thump that made the
