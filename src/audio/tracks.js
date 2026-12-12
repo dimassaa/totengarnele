@@ -299,7 +299,7 @@ export const TRACKS = [
     leadIn: true,
     pad: { chords: [[0, 3, 7, 10], [0, 3, 7, 12]], cut: 1200, gain: 0.13 },
     // Shouted repeated-note riff: octave 2 keeps it above the screech, and the
-    // drop2 mutation turns the last note into the flat second.
+    // drop2 mutation turns the last note into the flat seventh an octave up.
     hook: {
       ...L([[0, 7], [1, 7], [4, 10], [8, 7], [9, 7], [12, 6]]),
       voice: 'formant',
@@ -608,7 +608,7 @@ export const TRACKS = [
     pad: { chords: [[0, 3, 7, 10]], cut: 600, gain: 0.1 },
     // One-note quarter pulse with an octave answer: the gap is the motif.
     // No lead and no stab. The primary pulse enters with the first drop;
-    // drop2 answers it with the flat sixth instead of repeating it.
+    // drop2 answers it with the flat seventh instead of repeating it.
     hook: {
       ...L([[3, 7], [7, 7], [11, 7], [15, 14]]),
       voice: 'formant',
@@ -618,7 +618,7 @@ export const TRACKS = [
       dur: 0.2,
       octave: 1,
     },
-    // drop2 answers the octave with the flat sixth instead of repeating it.
+    // drop2 answers the octave with the flat seventh instead of repeating it.
     hookB: {
       ...L([[3, 7], [7, 7], [11, 7], [15, 6]]),
       voice: 'formant',
@@ -679,7 +679,7 @@ export const TRACKS = [
       dur: 0.16,
       octave: 2,
     },
-    // drop2 shifts the last note down to the flat sixth.
+    // drop2 shifts the last note down to the flat seventh.
     hookB: {
       ...L([[0, 9], [3, 7], [7, 11], [10, 9], [13, 6]]),
       voice: 'pluck',
