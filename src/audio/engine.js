@@ -565,6 +565,10 @@ export class RaveAudio {
     const sec = sectionForBar(this.track, this.trackBar);
     this.curSection = sec;
     this.curBar = this.trackBar;
+    // Per-track drums-only window inside a `drop`. The default keeps the old
+    // bars 5-6 (0-based index 4-5); a track may move or widen it.
+    const rel = this.track.release || [4, 5];
+    const release = sec.name === 'drop' && sec.index >= rel[0] && sec.index <= rel[1];
     // Four-bar phrase movement: each track transposes its pitched layers by an
     // in-key degree offset, repeated from the start every four bars.
     const prog = this.track.prog || [0];
@@ -573,7 +577,7 @@ export class RaveAudio {
     // Choosing it on the bar line means the RNG sequence — and therefore the
     // variation — is reproducible from `setSeed`.
     const fillBar = sec.last
-      && !(sec.name === 'drop' && sec.index >= 4 && sec.index <= 5)
+      && !release
       && (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2');
     this._fillVariant = fillBar ? Math.floor(this.nextRand() * 4) : -1;
     this.stepDur = 60 / this.track.bpm / 4;
@@ -667,16 +671,19 @@ export class RaveAudio {
     }
 
     // Tracks may opt the pad into the drops; `...this.track.pad` carries the
-    // `supersaw` flag into pad() unchanged. The first drop's release window
-    // stays drums-only even when the pad opts in.
-    const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
-    const padSections = sec.name === 'break' || sec.name === 'outro'
+    // `supersaw` flag into pad() unchanged. The release window stays
+    // drums-only even when the pad opts in. `brk.pad:false` disables the pad
+    // in the break only; the outro still gets it.
+    const breakPad = sec.name === 'break' && !(this.track.brk && this.track.brk.pad === false);
+    const padSections = breakPad || sec.name === 'outro'
       || (!release && this.track.pad && this.track.pad.inDrop
         && (sec.name === 'drop' || sec.name === 'drop2'));
     if (padSections && this.track.pad && sec.index % 2 === 0) {
       const chordIdx = Math.floor(sec.index / 2) % this.track.pad.chords.length;
       const chord = this.track.pad.chords[chordIdx];
-      const notes = chord.map((d) => degreeToMidi(this.track, d, 1));
+      // The pad follows the phrase transposition like every other pitched
+      // layer; before this it was a static pedal against a moving harmony.
+      const notes = chord.map((d) => degreeToMidi(this.track, d + this._barShift, 1));
       this.pad(t, notes, Math.min(2, sec.bars) * barDur, {
         ...this.track.pad,
         gain: (this.track.pad.gain || 0.12) * 1.35,
@@ -741,13 +748,25 @@ export class RaveAudio {
     // barBoundary close both buses, and skipping here keeps the snare roll,
     // toms and any step-15 kick out of the hole as well.
     if (sec.name === 'build' && sec.last && step >= 14) return;
-    // Release window after the first four drop bars: drums only, no bass,
-    // acid, stab, lead or perc. The section stays `drop`.
-    const release = sec.name === 'drop' && sec.index >= 4 && sec.index <= 5;
+    // Per-track release window (see barBoundary): drums only, no bass, acid,
+    // stab, lead or perc. The section stays `drop`.
+    const rel = tr.release || [4, 5];
+    const release = sec.name === 'drop' && sec.index >= rel[0] && sec.index <= rel[1];
     const layers = release ? RELEASE_LAYERS : (LAYERS[sec.name] || LAYERS.intro);
+    // `leadIn`/`hookIn` let a track place its melodic signature in the first
+    // drop; `brk.lead:false` removes the lead from the break only.
+    const leadOn = (layers.includes('lead')
+      || (sec.name === 'drop' && tr.leadIn && !release))
+      && !(sec.name === 'break' && tr.brk && tr.brk.lead === false);
+    const hookOn = layers.includes('hook')
+      || (sec.name === 'drop' && tr.hookIn && !release);
+    // drop2 uses the second hook when authored; every other section uses the
+    // primary hook.
+    const hookData = sec.name === 'drop2' ? (tr.hookB || tr.hook) : tr.hook;
     const stepDur = this.stepDur;
-    // The second drop lifts lead and hook by two scale degrees; the first drop has no lead/hook.
-    const lift = sec.name === 'drop2' ? SECOND_DROP_LIFT : 0;
+    // The second drop lifts lead and hook by a per-track amount (default two
+    // scale degrees); the first drop has no lift.
+    const lift = sec.name === 'drop2' ? (tr.lift ?? SECOND_DROP_LIFT) : 0;
     const swing = tr.swing && step % 2 ? stepDur * tr.swing : 0;
     const ts = t + swing;
     const r = this.nextRand();
@@ -891,14 +910,22 @@ export class RaveAudio {
     }
     if (step === 0) this._stabIdx = this.curBar % (tr.stab ? tr.stab.chords.length : 1);
 
-    if (layers.includes('lead') && tr.lead && tr.lead.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.lead.notes[step] + this._barShift + lift, 1);
+    if (leadOn && tr.lead && tr.lead.notes[step] !== -99) {
+      const midi = degreeToMidi(
+        tr,
+        tr.lead.notes[step] + this._barShift + lift,
+        tr.lead.octave ?? 1,
+      );
       this.lead(t, midi, tr.lead);
     }
 
-    if (layers.includes('hook') && tr.hook && tr.hook.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.hook.notes[step] + this._barShift + lift, 1);
-      this.hook(t, midi, tr.hook);
+    if (hookOn && hookData && Array.isArray(hookData.notes) && hookData.notes[step] !== -99) {
+      const midi = degreeToMidi(
+        tr,
+        hookData.notes[step] + this._barShift + lift,
+        hookData.octave ?? 1,
+      );
+      this.hook(t, midi, hookData);
     }
 
     if (layers.includes('chop') && tr.chop && tr.chop.notes[step] !== -99) {
@@ -985,16 +1012,19 @@ export class RaveAudio {
   _send(node, rev = 0, del = 0) {
     const created = [];
     const space = this._groove.space;
+    // Per-track send multipliers after the groove space scalar; default 1.
+    const revMul = this.track?.fx?.rev ?? 1;
+    const delMul = this.track?.fx?.del ?? 1;
     if (rev > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = rev * space;
+      g.gain.value = rev * space * revMul;
       node.connect(g);
       g.connect(this.revSend);
       created.push(g);
     }
     if (del > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = del * space;
+      g.gain.value = del * space * delMul;
       node.connect(g);
       g.connect(this.delaySend);
       created.push(g);
@@ -1170,10 +1200,13 @@ export class RaveAudio {
   }
 
   hat(t, { gain = 0.1, open = false, pan = 0 } = {}) {
-    const kit = this.track && this.track.kit === '808' ? '808' : '909';
+    const tr = this.track || {};
+    const kit = tr.kit === '808' ? '808' : '909';
     if (this.samples.ready) {
       if (!open) this.chokeOpenHat(t);
-      const voice = this.sampleHit(open ? `open${kit}` : `hat${kit}`, t, {
+      // Per-track drum voice override; defaults keep the kit sample.
+      const key = open ? (tr.openhatSample || `open${kit}`) : (tr.hatSample || `hat${kit}`);
+      const voice = this.sampleHit(key, t, {
         gain: gain * (open ? 1.3 : 1.05),
         rate: 0.94 + Math.random() * 0.12,
         pan,
@@ -1202,14 +1235,15 @@ export class RaveAudio {
   }
 
   clap(t, gain = 0.4) {
-    const kit = this.track && this.track.kit === '808' ? '808' : '909';
+    const tr = this.track || {};
+    const kit = tr.kit === '808' ? '808' : '909';
     // Round-robin by bar: deterministic gain/rate so repeats breathe without
     // the old identical-machine-gun clap.
     const rr = this.curBar % 4;
     const rate = 0.97 + rr * 0.02;
     const vel = 0.93 + rr * 0.03;
     if (this.samples.ready) {
-      this.sampleHit(`clap${kit}`, t, {
+      this.sampleHit(tr.clapSample || `clap${kit}`, t, {
         gain: gain * 0.98 * vel, rate, rev: 0.5, del: 0.1, hp: 280, maxDur: 0.35,
       });
     }
@@ -1319,7 +1353,7 @@ export class RaveAudio {
     // Funk stabs are short: the pluck leaves a gap instead of a sustained roll.
     const noteDur = style === 'funk' ? dur * 0.55 : dur;
     const osc = this.ctx.createOscillator();
-    osc.type = style === 'sub' ? 'sine' : 'sawtooth';
+    osc.type = style === 'sub' ? 'sine' : (o.wave || 'sawtooth');
     osc.frequency.setValueAtTime(f, t);
     if (style === 'reverse') osc.frequency.setValueAtTime(f * 1.01, t);
 
@@ -1337,15 +1371,29 @@ export class RaveAudio {
       lp.frequency.setValueAtTime(cut * 1.1, t);
       lp.frequency.exponentialRampToValueAtTime(cut * 2.3, t + 0.018);
       lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.04, noteDur));
+    } else if (style === 'reverse') {
+      // The filter opens across the swell, so the note brightens as it
+      // approaches the peak instead of attacking with the low-pass closed.
+      lp.frequency.setValueAtTime(cut * 0.3, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + Math.min(dur * 0.75, dur));
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + dur);
     } else {
-      const c0 = style === 'reverse' ? cut * 0.35 : cut * 0.75;
-      lp.frequency.setValueAtTime(c0, t);
+      lp.frequency.setValueAtTime(cut * 0.75, t);
       lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + 0.035);
       lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.06, dur));
     }
 
     const g = this.ctx.createGain();
-    this._env(g, t, gain, 0.004, noteDur, 0.05);
+    if (style === 'reverse') {
+      // A real reverse swell: silence into the peak over 72 % of the note,
+      // then straight back down. The old envelope attacked like every roll.
+      const swell = Math.max(0.02, dur * 0.72);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + swell);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    } else {
+      this._env(g, t, gain, 0.004, noteDur, 0.05);
+    }
 
     const shaper = this._dist(drive);
     osc.connect(lp);
@@ -1353,14 +1401,17 @@ export class RaveAudio {
     lp.connect(g); g.connect(shaper); shaper.connect(this.musicBus);
     const sends = this._send(shaper, 0.05, 0.04);
 
-    // transient click keeps the note readable on small speakers
-    const click = this._noise(t, 0.012, 0.03);
-    const clickHp = this.ctx.createBiquadFilter();
-    clickHp.type = 'highpass';
-    clickHp.frequency.value = 1400;
-    click.out.connect(clickHp);
-    clickHp.connect(this.musicBus);
-    click.src.onended = () => { click.out.disconnect(); clickHp.disconnect(); };
+    // Transient click keeps the note readable on small speakers. A reverse
+    // note starts silent, so a click there would break the swell.
+    if (style !== 'reverse') {
+      const click = this._noise(t, 0.012, 0.03);
+      const clickHp = this.ctx.createBiquadFilter();
+      clickHp.type = 'highpass';
+      clickHp.frequency.value = 1400;
+      click.out.connect(clickHp);
+      clickHp.connect(this.musicBus);
+      click.src.onended = () => { click.out.disconnect(); clickHp.disconnect(); };
+    }
 
     osc.start(t); sub.start(t);
     osc.stop(t + noteDur + 0.08); sub.stop(t + noteDur + 0.08);
@@ -1374,7 +1425,7 @@ export class RaveAudio {
     const { dur = 0.1, cut = 1500, res = 15, gain = 0.14, accent = false, slideFrom = null } = o;
     const f = midiToFreq(midi);
     const o1 = this.ctx.createOscillator();
-    o1.type = 'sawtooth';
+    o1.type = o.wave || 'sawtooth';
     if (slideFrom) {
       o1.frequency.setValueAtTime(midiToFreq(slideFrom), t);
       o1.frequency.exponentialRampToValueAtTime(f, t + 0.055);
@@ -1403,7 +1454,9 @@ export class RaveAudio {
   }
 
   stab(t, midis, o) {
-    const { cut = 1600, gain = 0.14, dur = 0.19 } = o;
+    const {
+      cut = 1600, gain = 0.14, dur = 0.19, wave = 'sawtooth', detune = 9,
+    } = o;
     const g = this.ctx.createGain();
     this._env(g, t, gain, 0.004, dur, 0.05);
     const lp = this.ctx.createBiquadFilter();
@@ -1414,9 +1467,9 @@ export class RaveAudio {
     const shaper = this._dist(1.6);
     const oscs = [];
     for (const midi of midis) {
-      for (const det of [-9, 9]) {
+      for (const det of [-detune, detune]) {
         const osc = this.ctx.createOscillator();
-        osc.type = 'sawtooth';
+        osc.type = wave;
         osc.frequency.value = midiToFreq(midi);
         osc.detune.setValueAtTime(det + 150 + rnd(-2, 2), t);
         osc.detune.linearRampToValueAtTime(det, t + 0.035);
@@ -1444,7 +1497,7 @@ export class RaveAudio {
     lp.frequency.linearRampToValueAtTime(cut * 1.3, t + dur * 0.7);
     lp.Q.value = 0.8;
     const oscs = [];
-    const voices = supersaw ? 3 : 2;
+    const voices = Math.max(1, Math.min(7, o.voices ?? (supersaw ? 3 : 2)));
     for (const midi of midis) {
       for (let v = 0; v < voices; v++) {
         const osc = this.ctx.createOscillator();
@@ -1492,14 +1545,14 @@ export class RaveAudio {
     lp.frequency.exponentialRampToValueAtTime(tone * 0.45, t + dur);
     const shaper = this._dist(screech ? 3 : 1.2);
     const a = this.ctx.createOscillator();
-    a.type = 'sawtooth';
+    a.type = o.wave || 'sawtooth';
     a.frequency.setValueAtTime(f, t);
     const b = this.ctx.createOscillator();
     b.type = 'square';
     b.frequency.value = f;
-    b.detune.value = 9;
     const bg = this.ctx.createGain();
     bg.gain.value = 0.35;
+    b.detune.value = o.detune ?? 9;
     if (screech) {
       a.frequency.setValueAtTime(f * 1.25, t);
       a.frequency.exponentialRampToValueAtTime(f, t + 0.07);

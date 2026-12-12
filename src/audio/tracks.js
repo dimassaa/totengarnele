@@ -67,6 +67,8 @@ const mk = (o) => ({
   ...o,
   kickStyle: { ...base.kickStyle, ...(o.kickStyle || {}) },
   bass: { ...base.bass, ...(o.bass || {}) },
+  brk: { ...base.brk, ...(o.brk || {}) },
+  fx: { ...base.fx, ...(o.fx || {}) },
   arrange: o.arrange || defaultArrange,
 });
 

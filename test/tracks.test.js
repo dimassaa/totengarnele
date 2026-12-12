@@ -39,15 +39,17 @@ const NOTE_LAYERS = ['bass', 'acid', 'lead', 'chop', 'arp'];
 const layerEntries = (track) =>
   NOTE_LAYERS.filter((name) => track[name]).map((name) => [name, track[name]]);
 
-/** The optional hook is an `L()` object; a raw string is tolerated, not read. */
-const hookObjectOf = (track) =>
-  track.hook && typeof track.hook === 'object' ? track.hook : null;
+/** The optional hooks (`hook`, `hookB`) are `L()` objects; raw strings are tolerated, not read. */
+const hookObjectOf = (track, name = 'hook') =>
+  track[name] && typeof track[name] === 'object' ? track[name] : null;
 
-/** Object layers plus a hook only when it actually carries notes. */
+/** Object layers plus a hook/hookB only when each actually carries notes. */
 const authoredLayers = (track) => {
   const layers = layerEntries(track);
-  const hook = hookObjectOf(track);
-  if (hook && Array.isArray(hook.notes)) layers.push(['hook', hook]);
+  for (const name of ['hook', 'hookB']) {
+    const hook = hookObjectOf(track, name);
+    if (hook && Array.isArray(hook.notes)) layers.push([name, hook]);
+  }
   return layers;
 };
 
@@ -173,11 +175,13 @@ describe('track bank', () => {
 
   it('keeps optional hooks at exactly 16 steps when present', () => {
     for (const track of TRACKS) {
-      if (!track.hook) continue;
-      const widths = hookWidths(track.hook);
-      assert.ok(widths.length > 0, `${track.id}.hook exposes no width`);
-      for (const width of widths) {
-        assert.equal(width, STEP_COUNT, `${track.id}.hook is ${width} steps`);
+      for (const name of ['hook', 'hookB']) {
+        if (!track[name]) continue;
+        const widths = hookWidths(track[name]);
+        assert.ok(widths.length > 0, `${track.id}.${name} exposes no width`);
+        for (const width of widths) {
+          assert.equal(width, STEP_COUNT, `${track.id}.${name} is ${width} steps`);
+        }
       }
     }
   });
@@ -338,7 +342,7 @@ describe('degreeToMidi', () => {
 
 describe('phrase progressions', () => {
   it('phrase progressions stay in a playable range', () => {
-    const SHIFTED_LAYERS = ['bass', 'acid', 'stab', 'lead', 'hook', 'chop', 'arp'];
+    const SHIFTED_LAYERS = ['bass', 'acid', 'stab', 'lead', 'hook', 'hookB', 'chop', 'arp'];
 
     for (const track of TRACKS) {
       assert.ok(Array.isArray(track.prog), `${track.id}: prog is not an array`);
