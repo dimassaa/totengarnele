@@ -86,6 +86,9 @@ export const TRACKS = [
     kit: '909',
     percSample: 'rim909',
     energy: 0.95,
+    // The only drop2 is the opening hook statement, so the default +2 lift
+    // would transpose the authored cell; keep it as written.
+    lift: 0,
     groove: { hatGhost: 0.08, clapGhost: 0.22, percGhost: 0.05, ride: 0.04, space: 1, human: 0.9 },
     kickStyle: { drive: 3, decay: 0.3, pitch: 46 },
     hat: 'x.x.x.x.x.x.x.x.',
@@ -112,7 +115,7 @@ export const TRACKS = [
       dur: 0.12,
     },
     lead: {
-      ...L([[0, 12], [2, 15], [4, 19], [6, 15], [8, 12], [10, 10], [12, 7], [14, 10]]),
+      ...L([[0, 12], [2, 15], [4, 19], [6, 15], [8, 12], [10, 8], [12, 7], [14, 5]]),
       tone: 3200,
       gain: 0.09,
     },
@@ -133,6 +136,9 @@ export const TRACKS = [
     // The authored lead is the first drop2's counter-line only; `brk.lead:false`
     // keeps it out of the break, and there is no second drop2.
     brk: { pad: true, lead: false, kick: true },
+    // The 20-bar raw drop gets its drums-only hole mid-drop (bars 10-11)
+    // instead of the default first quarter.
+    release: [10, 11],
     arrange: [['intro', 4], ['build', 4], ['drop2', 12], ['break', 4], ['build', 2], ['drop', 20], ['outro', 4]],
     fx: { rev: 1, del: 0.9, riser: true, impact: true, crash: true },
   },
