@@ -9,6 +9,46 @@ import { makeBigShrimp, makeShadow, SHRIMP_COLORS } from './shrimp.js';import { 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+// Pyro pool size. Fixed at construction so a burst never allocates mid-frame.
+const PYRO_MAX = 240;
+
+// Seven small displays. The 72x40 panels are cheap copies of the already
+// rendered main LED frame, and scaling them up keeps the pixel grid crisp.
+const MINI_W = 72;
+const MINI_H = 40;
+
+// Each panel samples the main LED with its own fixed framing: x,y is the
+// normalized crop centre and z the zoom (source width = led.width / z).
+const MINI_CROPS = [
+  { z: 1.00, x: 0.50, y: 0.50 },
+  { z: 1.18, x: 0.20, y: 0.22 },
+  { z: 1.18, x: 0.80, y: 0.78 },
+  { z: 1.28, x: 0.22, y: 0.80 },
+  { z: 1.10, x: 0.78, y: 0.20 },
+  { z: 1.36, x: 0.50, y: 0.50 },
+  { z: 1.24, x: 0.62, y: 0.38 },
+];
+
+// Text mode shows the whole word, so every panel samples the full frame.
+// Shared and frozen because renderMini runs seven times per frame.
+const FULL_FRAME_CROP = Object.freeze({ z: 1, x: 0.5, y: 0.5 });
+
+// IDs 1/2 flank the LED, 3/4 sit on the booth front face, 5 hangs over the
+// bar, 6 is bolted to the speaker stack and 7 hangs off the truss.
+const MINI_PANELS = [
+  { id: 1, xf: 0.153, yf: 0.198, hf: 0.055 },
+  { id: 2, xf: 0.847, yf: 0.198, hf: 0.055 },
+  { id: 3, kind: 'booth', side: -1 },
+  { id: 4, kind: 'booth', side: 1 },
+  { id: 5, xf: 0.096, yf: 0.272, hf: 0.050 },
+  { id: 6, kind: 'speaker' },
+  { id: 7, xf: 0.925, yf: 0.165, hf: 0.054, hang: true },
+];
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -16,6 +56,14 @@ function rr(ctx, x, y, w, h, r) {
 }
 
 const LED_MODES = ['rings', 'bars', 'eye', 'mascot', 'spiral', 'grid', 'text', 'checker'];
+
+// The three authentic tracks each own a wall mode instead of reusing one by
+// index; everything else keeps the old rotation.
+const LED_BY_TRACK = Object.freeze({
+  dustpump: 'dust',
+  jungle: 'jungle',
+  dawn: 'dawn',
+});
 
 // Which shrimp colour reads best against each room palette.
 const PAL_COLOR = {
@@ -37,6 +85,9 @@ export class ClubScene {
     this.confetti = [];
     this.lasers = [];
     this.particlesReady = false;
+    // Parsed palette colours, keyed by hex. rgba() runs hundreds of times per
+    // frame, so parse each hex once instead of on every call.
+    this._rgbCache = new Map();
     this.palette = paletteOf({ palette: 'blood' });
     this.trackIndex = -1;
     this.ledMode = 'rings';
@@ -50,6 +101,11 @@ export class ClubScene {
     this.hoverDJ = false;
     this.energy = 0.8;
     this.dropFlash = 0;
+    this._prevFlash = 0;
+    // Set every frame by main (B): clock time of day and the calm/panic mode.
+    // nightPhase 0 = 03:12 (deep night), 1 = 07:00 (dawn).
+    this.nightPhase = 0.12;
+    this.calm = false;
     this.surfers = [
       { p: 0.1, y: 0.5, speed: 0.045, color: 3, phase: 0.2 },
       { p: 0.62, y: 0.47, speed: -0.036, color: 8, phase: 0.7 },
@@ -57,6 +113,9 @@ export class ClubScene {
     this.beatHistory = [];
     this._lastKick = 0;
     this.setupLED();
+    this.setupMinis();
+    this.setupProps();
+    this.setupPyro();
   }
 
   setupLED() {
@@ -65,6 +124,413 @@ export class ClubScene {
     this.led.height = 132;
     this.ledCtx = this.led.getContext('2d');
     this.ledCtx.imageSmoothingEnabled = false;
+  }
+
+  setupMinis() {
+    this.minis = MINI_PANELS.map(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = MINI_W;
+      canvas.height = MINI_H;
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      return { canvas, ctx };
+    });
+  }
+
+  setupProps() {
+    // Points on the disco ball (golden-angle spiral). Rotated and projected
+    // each frame so the highlights travel across the mirror surface.
+    this.discoDots = Array.from({ length: 24 }, (_, i) => ({
+      th: (i * 2.399) % TAU,
+      ph: Math.asin(-1 + ((i + 0.5) / 24) * 2),
+      s: 1.1 + ((i * 7) % 5) * 0.22,
+    }));
+    // Reflected specks on the walls/floor; fixed anchors, slow drift.
+    this.discoSpecks = Array.from({ length: 16 }, (_, i) => ({
+      xf: 0.06 + ((i * 0.137) % 0.9),
+      yf: 0.16 + ((i * 0.211) % 0.5),
+      ph: (i * 1.71) % TAU,
+      s: 1 + ((i * 3) % 4) * 0.4,
+    }));
+  }
+
+  /**
+   * Three stage jets (two pyro, one CO2). Particle objects are preallocated and
+   * reused, so a burst allocates nothing and can never exceed PYRO_MAX.
+   */
+  setupPyro() {
+    this.pyro = Array.from({ length: PYRO_MAX }, () => ({
+      alive: false, x: 0, y: 0, vx: 0, vy: 0, grav: 0,
+      life: 0, max: 1, size: 1, hot: 0, co2: false,
+    }));
+    this.pyroCursor = 0;
+    this.pyroBurst = 0;      // remaining emission window, seconds
+    this.pyroEmit = 0;       // fractional particle accumulator
+    this.pyroCooldown = 0;   // guards double triggers on the same drop
+    this.pyroJets = [
+      { xf: 0.34, co2: false },
+      { xf: 0.5, co2: true },
+      { xf: 0.66, co2: false },
+    ];
+  }
+
+  // =====================================================================
+  // mini screens
+  // =====================================================================
+
+  /** Screen-space rect of a panel; booth/stack panels follow their host geometry. */
+  miniRect(p) {
+    const { W, H } = this;
+    if (p.kind === 'booth') {
+      const cx = W * 0.5;
+      const bw = Math.min(W * 0.3, H * 0.54);
+      const deskY = H * 0.545;
+      const deskH = H * 0.075;
+      const h = clamp(H * 0.04, 26, 44);
+      const w = h * 1.8;
+      return { x: cx + p.side * bw * 0.3 - w / 2, y: deskY + deskH * 0.1, w, h };
+    }
+    if (p.kind === 'speaker') {
+      const size = Math.min(W * 0.1, H * 0.18);
+      const x = W - size * 1.1;
+      const y = H * 0.56;
+      const h = clamp(H * 0.048, 28, 50);
+      const w = h * 1.8;
+      return { x: x + size * 0.5 - w / 2, y: y + size * 0.04, w, h };
+    }
+    const h = clamp(H * p.hf, 26, 58);
+    const w = h * 1.8;
+    return { x: p.xf * W - w / 2, y: p.yf * H - h / 2, w, h };
+  }
+
+  /**
+   * Paint a fixed crop of the current main LED frame into a panel's 72x40
+   * canvas. state and pal stay in the signature for the caller; the frame is
+   * already mode- and palette-correct and section dim is baked into drawLED.
+   */
+  renderMini(idx, state, pal) {
+    const ctx = this.minis[idx].ctx;
+    // Text mode is the same word in every panel: a full frame keeps it readable.
+    const c = this.ledMode === 'text'
+      ? FULL_FRAME_CROP
+      : MINI_CROPS[idx % MINI_CROPS.length];
+    const w = MINI_W;
+    const h = MINI_H;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#050208';
+    ctx.fillRect(0, 0, w, h);
+
+    const sw = this.led.width / c.z;
+    const sh = this.led.height / c.z;
+    const sx = clamp(c.x * this.led.width - sw / 2, 0, this.led.width - sw);
+    const sy = clamp(c.y * this.led.height - sh / 2, 0, this.led.height - sh);
+    ctx.drawImage(this.led, sx, sy, sw, sh, 0, 0, w, h);
+
+    // Section dim already comes from drawLED; calm only dims each panel once.
+    if (this.calm) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  drawMiniScreens(g, pal, state, pulse, where) {
+    const prevSmooth = g.imageSmoothingEnabled;
+    g.imageSmoothingEnabled = false;
+    const nightPhase = clamp(this.nightPhase ?? 0.12, 0, 1);
+    const cool = 1 - smoothstep(0, 0.5, nightPhase);
+    const warm = smoothstep(0.3, 1, nightPhase);
+    const st = state.stepFloat ?? 0;
+    const boothPass = where === 'booth';
+
+    for (let i = 0; i < MINI_PANELS.length; i++) {
+      const p = MINI_PANELS[i];
+      if ((p.kind === 'booth') !== boothPass) continue;
+      const r = this.miniRect(p);
+      this.renderMini(i, state, pal);
+      const m = this.minis[i];
+
+      // Hanging cable from the truss, behind the bezel.
+      if (p.hang) {
+        g.strokeStyle = 'rgba(0,0,0,0.8)';
+        g.lineWidth = 1.2;
+        g.beginPath();
+        g.moveTo(r.x + r.w / 2, this.H * 0.085);
+        g.lineTo(r.x + r.w / 2, r.y - 3);
+        g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.07)';
+        g.lineWidth = 1;
+        g.stroke();
+      }
+
+      // Bezel and accent glow: two flat strokes, no per-panel shadowBlur.
+      g.strokeStyle = this.col(pal.ledA, 0.1 + clamp(pulse, 0, 1) * 0.05);
+      g.lineWidth = 4;
+      rr(g, r.x - 3.5, r.y - 3.5, r.w + 7, r.h + 7, 4);
+      g.stroke();
+      g.fillStyle = '#05030a';
+      rr(g, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 3);
+      g.fill();
+      g.strokeStyle = this.col(pal.ledA, 0.42);
+      g.lineWidth = 1;
+      rr(g, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 3);
+      g.stroke();
+
+      g.drawImage(m.canvas, r.x, r.y, r.w, r.h);
+
+      // Time of day tint: cool at 03:12, warm lift near dawn.
+      if (cool > 0.01) {
+        g.fillStyle = `rgba(12,22,48,${(0.05 + 0.09 * cool).toFixed(3)})`;
+        g.fillRect(r.x, r.y, r.w, r.h);
+      }
+      if (warm > 0.01) {
+        g.fillStyle = `rgba(80,42,16,${(0.05 * warm).toFixed(3)})`;
+        g.fillRect(r.x, r.y, r.w, r.h);
+      }
+
+      // Labels and dots live inside save/restore so the CH font/align never
+      // leak into later prop drawing on the shared room context.
+      g.save();
+      const boothPanel = p.kind === 'booth';
+      g.font = '600 7px "JetBrains Mono", monospace';
+      g.textAlign = 'left';
+      g.fillStyle = this.col(pal.ledC, 0.55);
+      if (boothPanel) {
+        // To the right of the screen: the desk lip below is behind the crowd.
+        g.fillText(`CH 0${p.id}`, r.x + r.w + 9, r.y + r.h * 0.52);
+      } else {
+        g.fillText(`CH 0${p.id}`, r.x + 1, r.y - 6);
+      }
+      // status dot: steady in calm, gently pulsing otherwise
+      const blink = this.calm ? 0.3 : 0.45 + 0.5 * Math.abs(Math.sin(st * 0.32 + p.id * 1.7));
+      g.fillStyle = this.col(pal.ledA, blink);
+      if (boothPanel) g.fillRect(r.x + r.w + 4, r.y + r.h * 0.42, 3, 3);
+      else g.fillRect(r.x + r.w - 2, r.y - 8, 3, 3);
+      g.restore();
+    }
+
+    g.imageSmoothingEnabled = prevSmooth;
+  }
+
+  // =====================================================================
+  // extra room props: pendant lamps, disco ball, neon banner, drone
+  // =====================================================================
+
+  drawLamps(g, pal, t, pulse) {
+    const { W, H } = this;
+    const anchors = [0.235, 0.47, 0.7];
+    for (let i = 0; i < anchors.length; i++) {
+      const ax = W * anchors[i];
+      const ay = H * 0.085;
+      const swing = Math.sin(t * 0.5 + i * 2.1) * 0.05 + Math.sin(t * 0.23 + i) * 0.018;
+      const len = H * 0.055;
+      const lx = ax + Math.sin(swing) * len;
+      const ly = ay + Math.cos(swing) * len;
+
+      g.strokeStyle = 'rgba(0,0,0,0.8)';
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(lx, ly);
+      g.stroke();
+
+      g.save();
+      g.translate(lx, ly);
+      g.rotate(swing);
+      // The wash goes down before the shade so the can stays crisp.
+      const beam = g.createLinearGradient(0, 12, 0, H * 0.34);
+      beam.addColorStop(0, this.col(pal.ledA, 0.09 + clamp(pulse, 0, 1) * 0.03));
+      beam.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = beam;
+      g.beginPath();
+      g.moveTo(-4, 12);
+      g.lineTo(4, 12);
+      g.lineTo(W * 0.05, H * 0.34);
+      g.lineTo(-W * 0.05, H * 0.34);
+      g.closePath();
+      g.fill();
+      g.fillStyle = '#0b0812';
+      g.beginPath();
+      g.moveTo(-8, -2);
+      g.lineTo(8, -2);
+      g.lineTo(11, 11);
+      g.lineTo(-11, 11);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = this.col(pal.rim, 0.3);
+      g.lineWidth = 1;
+      g.stroke();
+      g.fillStyle = this.col(pal.ledA, 0.5 + clamp(pulse, 0, 1) * 0.25);
+      g.beginPath();
+      g.ellipse(0, 11, 9, 2.4, 0, 0, TAU);
+      g.fill();
+      g.restore();
+    }
+  }
+
+  drawDisco(g, pal, t) {
+    const { W, H } = this;
+    const bx = W * 0.8;
+    const by = H * 0.125;
+    const r = Math.max(10, H * 0.019);
+    const calmMul = this.calm ? 0.55 : 1;
+
+    g.strokeStyle = 'rgba(0,0,0,0.8)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(bx, H * 0.085);
+    g.lineTo(bx, by - r);
+    g.stroke();
+
+    // Reflected specks first: they sit on the walls and the LED face.
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (const s of this.discoSpecks) {
+      const al = (0.06 + 0.06 * Math.abs(Math.sin(t * 0.8 + s.ph))) * calmMul;
+      g.fillStyle = this.col(pal.ledC, al);
+      g.fillRect(
+        s.xf * W + Math.sin(t * 0.3 + s.ph) * W * 0.012,
+        s.yf * H + Math.cos(t * 0.24 + s.ph) * H * 0.01,
+        s.s,
+        s.s,
+      );
+    }
+    // Static halo so the ball reads as a light source, not a dark blob.
+    const halo = g.createRadialGradient(bx, by, r * 0.4, bx, by, r * 2.6);
+    halo.addColorStop(0, this.col(pal.ledC, 0.18 * calmMul));
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = halo;
+    g.fillRect(bx - r * 2.6, by - r * 2.6, r * 5.2, r * 5.2);
+    g.restore();
+
+    g.fillStyle = '#08060d';
+    g.beginPath();
+    g.arc(bx, by, r, 0, TAU);
+    g.fill();
+
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    const rot = t * 0.55;
+    for (const d of this.discoDots) {
+      const th = d.th + rot;
+      const z = Math.sin(th) * Math.cos(d.ph);
+      if (z < -0.15) continue;
+      const px = bx + Math.cos(th) * Math.cos(d.ph) * r * 0.9;
+      const py = by - Math.sin(d.ph) * r * 0.9;
+      g.fillStyle = this.col(pal.ledC, (0.3 + 0.6 * Math.max(0, z)) * calmMul);
+      g.fillRect(px, py, d.s, d.s);
+    }
+    g.restore();
+
+    g.strokeStyle = this.col(pal.ledB, 0.45);
+    g.lineWidth = 1;
+    g.beginPath();
+    g.arc(bx, by, r, 0, TAU);
+    g.stroke();
+    // Specular cap + two fixed sparkles: a rotating ball needs at least one
+    // highlight that does not depend on the dot phase.
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.arc(bx, by, r * 0.72, -2.5, -1.5);
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.fillRect(bx - r * 0.42, by - r * 0.5, 2.4, 2.4);
+    g.fillRect(bx - r * 0.1, by - r * 0.68, 1.5, 1.5);
+    g.fillStyle = 'rgba(255,255,255,0.16)';
+    g.fillRect(bx - r * 0.42 - 1, by - r * 0.5 + 0.7, 4.4, 1);
+    g.fillRect(bx - r * 0.42 + 0.7, by - r * 0.5 - 1, 1, 4.4);
+    g.fillStyle = '#0b0910';
+    g.fillRect(bx - 2, by - r - 3, 4, 3);
+  }
+
+  drawBanner(g, pal, t) {
+    const { W, H } = this;
+    const x = W * 0.834;
+    const y = H * 0.362;
+    const flick = this.calm ? 0.85 : 0.8 + 0.2 * Math.sin(t * 0.6);
+    g.save();
+    g.textAlign = 'left';
+    g.font = '900 18px Unbounded, sans-serif';
+    g.strokeStyle = this.col(pal.ledA, 0.14);
+    g.lineWidth = 6;
+    g.strokeText('TOTENGARNELE', x, y);
+    g.strokeStyle = this.col(pal.ledC, 0.8 * flick);
+    g.lineWidth = 1.5;
+    g.strokeText('TOTENGARNELE', x, y);
+    g.fillStyle = this.col(pal.ledA, 0.2 * flick);
+    g.fillText('TOTENGARNELE', x, y);
+    const tw = g.measureText('TOTENGARNELE').width;
+    g.font = '700 6px "JetBrains Mono", monospace';
+    g.fillStyle = this.col(pal.ledB, 0.62);
+    g.fillText('SHRIMP RAVE · EVERY NIGHT', x, y + 11);
+    g.fillStyle = '#0b0812';
+    g.fillRect(x - 5, y - 16, 3, 6);
+    g.fillRect(x + tw + 2, y - 16, 3, 6);
+    g.restore();
+  }
+
+  drawDrone(g, pal, t) {
+    const { W, H } = this;
+    const ang = t * 0.26 + 1.1;
+    const x = W * 0.5 + Math.cos(ang) * W * 0.28;
+    const y = H * (0.205 + Math.abs(Math.cos(ang)) * 0.018 + Math.sin(ang * 2.4) * 0.008) + Math.sin(t * 1.1) * 2;
+    const tilt = Math.sin(ang) * 0.16;
+    g.save();
+    g.translate(x, y);
+    g.rotate(tilt);
+    g.scale(1.35, 1.35);
+
+    g.fillStyle = this.col(pal.ledC, 0.14);
+    for (let i = 0; i < 4; i++) {
+      const ox = (i % 2 ? 1 : -1) * 10;
+      const oy = (i < 2 ? -1 : 1) * 3.5;
+      g.beginPath();
+      g.ellipse(ox, oy, 5.5, 1.1, 0, 0, TAU);
+      g.fill();
+    }
+
+    g.strokeStyle = 'rgba(10,8,14,0.9)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(-3, -1);
+    g.lineTo(-10, -3);
+    g.moveTo(3, -1);
+    g.lineTo(10, -3);
+    g.moveTo(-2, 2);
+    g.lineTo(-8, 4);
+    g.moveTo(2, 2);
+    g.lineTo(8, 4);
+    g.stroke();
+
+    g.fillStyle = '#0b0a12';
+    rr(g, -7, -5, 14, 9, 2);
+    g.fill();
+    g.strokeStyle = this.col(pal.ledC, 0.38);
+    g.lineWidth = 1;
+    g.stroke();
+
+    g.fillStyle = '#05040a';
+    g.beginPath();
+    g.arc(0, 5, 2.6, 0, TAU);
+    g.fill();
+    g.fillStyle = this.col(pal.ledB, 0.6);
+    g.beginPath();
+    g.arc(0, 5, 1.1, 0, TAU);
+    g.fill();
+
+    // Never fully dark: a slow, smooth pulse rather than a strobe.
+    const blink = this.calm
+      ? 0.35
+      : 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * 2.6), 4);
+    g.fillStyle = `rgba(255,60,70,${(0.16 * blink).toFixed(3)})`;
+    g.beginPath();
+    g.arc(-7, 2, 6, 0, TAU);
+    g.fill();
+    g.fillStyle = `rgba(255,105,105,${(0.95 * blink).toFixed(3)})`;
+    g.fillRect(-8.2, 0.2, 2.8, 2.8);
+    g.restore();
   }
 
   resize(cssW, cssH, dpr) {
@@ -83,10 +549,10 @@ export class ClubScene {
     this.trackIndex = index;
     this.palette = paletteOf(track);
     this.energy = track.energy ?? 0.8;
-    this.ledMode = LED_MODES[index % LED_MODES.length];
+    this.ledMode = LED_BY_TRACK[track.id] || LED_MODES[index % LED_MODES.length];
     this.djPalette = PAL_COLOR[track.palette] ?? 9;
     this.djSprites = null;
-    this.spawnConfetti(60);
+    if (!this.calm) this.spawnConfetti(60);
   }
 
   ensureDJ() {
@@ -205,16 +671,36 @@ export class ClubScene {
   update(dt, state) {
     this.time += dt;
     const sec = state.section.name;
+    // External dropFlash jumps (drink click, section change) land between
+    // frames; compare against the value left at the end of the previous one.
+    const flashSpike = this.dropFlash - this._prevFlash > 0.25;
+
+    // Calm kills confetti and the canvas white flash on the spot; the crowd,
+    // LED wall and bar keep animating because they are not effects.
+    if (this.calm) {
+      this.dropFlash = 0;
+      if (this.confetti.length) this.confetti.length = 0;
+      this.stopPyro();
+    }
+
     if (sec !== this.lastSection) {
       this.lastSection = sec;
       this.sectionAge = 0;
-      if (sec === 'drop' || sec === 'drop2') {
+      if ((sec === 'drop' || sec === 'drop2') && !this.calm) {
         this.dropFlash = 1;
         this.spawnConfetti(240);
+        this.triggerPyro();
       }
     }
     this.sectionAge += dt;
+
+    // A dropFlash spike that did not come from the section change still
+    // counts as a drop for the jets.
+    if (flashSpike) this.triggerPyro();
+
     this.dropFlash = Math.max(0, this.dropFlash - dt * 1.6);
+    this._prevFlash = this.dropFlash;
+    this.updatePyro(dt);
 
     // confetti
     for (let i = this.confetti.length - 1; i >= 0; i--) {
@@ -251,6 +737,97 @@ export class ClubScene {
     }
   }
 
+  // =====================================================================
+  // pyro / CO2 jets
+  // =====================================================================
+
+  triggerPyro() {
+    if (this.calm || this.pyroCooldown > 0) return;
+    this.pyroCooldown = 3.2;
+    this.pyroBurst = 0.75;
+  }
+
+  stopPyro() {
+    this.pyroBurst = 0;
+    this.pyroCooldown = 0;
+    for (const p of this.pyro) p.alive = false;
+  }
+
+  emitPyro(jet) {
+    // Round-robin over the pool. If every slot is live, nothing is emitted:
+    // the pool is a hard cap at PYRO_MAX, not a growing array.
+    let slot = -1;
+    for (let i = 0; i < this.pyro.length; i++) {
+      const idx = (this.pyroCursor + i) % this.pyro.length;
+      if (!this.pyro[idx].alive) { slot = idx; break; }
+    }
+    if (slot < 0) return;
+    this.pyroCursor = (slot + 1) % this.pyro.length;
+
+    const { W, H } = this;
+    const p = this.pyro[slot];
+    const co2 = jet.co2;
+    p.alive = true;
+    p.co2 = co2;
+    p.x = W * jet.xf + (Math.random() - 0.5) * H * 0.012;
+    p.y = H * 0.63 + (Math.random() - 0.5) * H * 0.006;
+    p.vx = (Math.random() - 0.5) * W * 0.06;
+    p.vy = -H * (0.42 + Math.random() * 0.55) * (co2 ? 0.55 : 1);
+    // Fire decelerates and falls; CO2 is heavy and sinks back to the stage.
+    p.grav = H * (co2 ? 0.06 : 0.55);
+    p.life = 0.55 + Math.random() * 0.7;
+    p.max = p.life;
+    p.size = co2 ? 4 + Math.random() * 7 : 2 + Math.random() * 4;
+    p.hot = Math.random();
+  }
+
+  updatePyro(dt) {
+    this.pyroCooldown = Math.max(0, this.pyroCooldown - dt);
+    if (this.pyroBurst > 0) {
+      this.pyroBurst = Math.max(0, this.pyroBurst - dt);
+      this.pyroEmit += dt * 210;
+      const n = Math.floor(this.pyroEmit);
+      this.pyroEmit -= n;
+      for (let i = 0; i < n; i++) this.emitPyro(this.pyroJets[i % this.pyroJets.length]);
+    }
+    const drag = 1 - Math.min(0.6, 1.4 * dt);
+    for (const p of this.pyro) {
+      if (!p.alive) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.alive = false; continue; }
+      p.vy += p.grav * dt;
+      p.vx *= drag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+
+  drawPyro(g) {
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (const p of this.pyro) {
+      if (!p.alive) continue;
+      const k = clamp(p.life / p.max, 0, 1);
+      if (p.co2) {
+        g.fillStyle = `rgba(150,205,255,${(0.30 * k).toFixed(3)})`;
+        g.beginPath();
+        g.arc(p.x, p.y, p.size * (0.6 + k * 0.7), 0, TAU);
+        g.fill();
+      } else {
+        // White-hot at birth, orange, then red as the spark cools; `hot` adds
+        // per-particle variance so the column is not one flat colour.
+        const f = clamp(1 - k + p.hot * 0.15, 0, 1);
+        const gr = Math.round(238 - f * 170);
+        const bl = Math.round(160 - f * 145);
+        g.fillStyle = `rgba(255,${gr},${bl},${(0.55 * k).toFixed(3)})`;
+        g.beginPath();
+        g.arc(p.x, p.y, p.size * (0.45 + k * 0.55), 0, TAU);
+        g.fill();
+      }
+    }
+    g.restore();
+  }
+
   draw(state) {
     const g = this.g;
     const { W, H } = this;
@@ -263,7 +840,7 @@ export class ClubScene {
     g.clearRect(0, 0, W, H);
     g.save();
 
-    const shake = pulse * heat * 3.2;
+    const shake = pulse * heat * 3.2 * (this.calm ? 0.3 : 1);
     const driftX = Math.sin(t * 0.11) * W * 0.004;
     const driftY = Math.cos(t * 0.085) * H * 0.003;
     const sx = (Math.random() - 0.5) * shake;
@@ -273,17 +850,26 @@ export class ClubScene {
     g.translate(-W / 2, -H / 2);
 
     this.drawRoom(g, pal, t, state);
+    this.drawDawn(g, t);
     this.drawLED(g, pal, state, pulse);
     this.drawLights(g, pal, state, pulse);
+    this.drawLamps(g, pal, t, pulse);
+    this.drawDisco(g, pal, t);
+    this.drawBanner(g, pal, t);
     this.drawDJ(g, pal, state, pulse, t);
     this.drawCrowd(g, pal, state, pulse, t, heat);
     this.drawBar(g, pal, state, pulse, t);
     this.drawSpeakers(g, pal, pulse, t);
+    this.drawMiniScreens(g, pal, state, pulse, 'wall');
     this.drawLasers(g, pal, state, pulse, t, heat);
+    this.drawDrone(g, pal, t);
+    this.drawPyro(g);
     this.drawParticles(g, pal, pulse);
     this.drawForeground(g, pal, t, pulse);
 
     g.restore();
+
+    this.drawGrade(g);
 
     // atmospheric grade on top of the scene
     const vig = g.createRadialGradient(W * 0.5, H * 0.46, H * 0.18, W * 0.5, H * 0.46, Math.max(W, H) * 0.75);
@@ -292,9 +878,89 @@ export class ClubScene {
     g.fillStyle = vig;
     g.fillRect(0, 0, W, H);
 
-    if (this.dropFlash > 0) {
+    if (this.dropFlash > 0 && !this.calm) {
       g.fillStyle = `rgba(255,255,255,${this.dropFlash * 0.18})`;
       g.fillRect(0, 0, W, H);
+    }
+  }
+
+  // =====================================================================
+  // time of day
+  // =====================================================================
+
+  /** Room-scoped light: cool night wash, then sunrise through the exit wall. */
+  drawDawn(g, t) {
+    const { W, H } = this;
+    const phase = clamp(this.nightPhase ?? 0.12, 0, 1);
+    const cool = 1 - smoothstep(0, 0.5, phase);
+    const warm = smoothstep(0.3, 1, phase);
+
+    if (cool > 0.01) {
+      const grd = g.createLinearGradient(0, 0, 0, H * 0.8);
+      grd.addColorStop(0, `rgba(18,32,66,${(0.10 * cool).toFixed(3)})`);
+      grd.addColorStop(1, `rgba(4,8,20,${(0.04 * cool).toFixed(3)})`);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, W, H * 0.8);
+    }
+
+    if (warm < 0.01) return;
+
+    // The exit sits on the right wall; dawn comes through it.
+    const ex = W * 0.856;
+    const ey = H * 0.32;
+    const shimmer = 1 + Math.sin(t * 0.4) * 0.04;
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+
+    const glow = g.createRadialGradient(ex, ey, 6, ex, ey, W * 0.42);
+    glow.addColorStop(0, `rgba(255,178,96,${(0.30 * warm * shimmer).toFixed(3)})`);
+    glow.addColorStop(0.35, `rgba(255,132,58,${(0.12 * warm).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = glow;
+    g.fillRect(W * 0.42, 0, W * 0.58, H * 0.8);
+
+    const beam = g.createLinearGradient(ex, ey, ex - W * 0.24, H * 0.64);
+    beam.addColorStop(0, `rgba(255,196,120,${(0.20 * warm * shimmer).toFixed(3)})`);
+    beam.addColorStop(0.55, `rgba(255,138,62,${(0.07 * warm).toFixed(3)})`);
+    beam.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = beam;
+    g.beginPath();
+    g.moveTo(ex - 22, ey + 9);
+    g.lineTo(ex + 20, ey + 9);
+    g.lineTo(ex - W * 0.06, H * 0.66);
+    g.lineTo(ex - W * 0.42, H * 0.66);
+    g.closePath();
+    g.fill();
+
+    const pool = g.createRadialGradient(ex - W * 0.24, H * 0.62, 8, ex - W * 0.24, H * 0.62, W * 0.22);
+    pool.addColorStop(0, `rgba(255,168,92,${(0.12 * warm).toFixed(3)})`);
+    pool.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = pool;
+    g.fillRect(ex - W * 0.5, H * 0.46, W * 0.52, H * 0.3);
+
+    g.restore();
+  }
+
+  /** Screen-space grade: night is darker, dawn lifts the top-right corner. */
+  drawGrade(g) {
+    const { W, H } = this;
+    const phase = clamp(this.nightPhase ?? 0.12, 0, 1);
+    const night = 1 - smoothstep(0, 0.6, phase);
+    const warm = smoothstep(0.35, 1, phase);
+
+    if (night > 0.01) {
+      g.fillStyle = `rgba(0,0,0,${(0.10 * night).toFixed(3)})`;
+      g.fillRect(0, 0, W, H);
+    }
+    if (warm > 0.01) {
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      const lift = g.createLinearGradient(W * 0.2, 0, W, H * 0.55);
+      lift.addColorStop(0, `rgba(255,140,70,${(0.02 * warm).toFixed(3)})`);
+      lift.addColorStop(1, `rgba(255,198,130,${(0.07 * warm).toFixed(3)})`);
+      g.fillStyle = lift;
+      g.fillRect(0, 0, W, H);
+      g.restore();
     }
   }
 
@@ -379,7 +1045,7 @@ export class ClubScene {
     g.fillStyle = 'rgba(120,255,170,0.85)';
     g.font = '700 11px "JetBrains Mono", monospace';
     g.textAlign = 'center';
-    g.fillText('ВЫХОД', W * 0.825 + 31, H * 0.3 + 15);
+    g.fillText('EXIT', W * 0.825 + 31, H * 0.3 + 15);
     g.restore();
 
     // truss
@@ -435,22 +1101,26 @@ export class ClubScene {
     pool.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = pool;
     g.fillRect(0, floorY, W, H - floorY);
-
-    // cables
-    g.strokeStyle = 'rgba(0,0,0,0.5)';
-    g.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
-      g.beginPath();
-      g.moveTo(W * (0.1 + i * 0.25), 0);
-      g.bezierCurveTo(W * (0.15 + i * 0.24), H * 0.12, W * (0.05 + i * 0.28), H * 0.2, W * (0.11 + i * 0.23), H * 0.3);
-      g.stroke();
-    }
   }
 
   rgba(hex, a) {
+    const c = this.rgbOf(hex);
+    return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  }
+
+  rgbOf(hex) {
+    let c = this._rgbCache.get(hex);
+    if (c) return c;
     const h = hex.replace('#', '');
-    const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
-    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+    const n = parseInt(h.length === 3 ? h.split('').map((x) => x + x).join('') : h, 16);
+    c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    this._rgbCache.set(hex, c);
+    return c;
+  }
+
+  /** Shorthand used by the new mini screens and props. Same format as rgba(). */
+  col(hex, a) {
+    return this.rgba(hex, a);
   }
 
   // =====================================================================
@@ -601,15 +1271,15 @@ export class ClubScene {
       lg.fillStyle = this.rgba(pal.ledA, 0.12);
       lg.fillRect(0, 0, w, h);
       lg.textAlign = 'center';
-      lg.font = '900 26px Unbounded, sans-serif';
+      lg.font = '900 21px Unbounded, sans-serif';
       lg.fillStyle = this.rgba(pal.ledC, 0.95 * dim);
       lg.fillText('TOTENGARNELE', w / 2, h * 0.46);
       lg.font = '700 12px "JetBrains Mono", monospace';
       lg.fillStyle = this.rgba(pal.ledB, 0.9);
-      lg.fillText('КРЕВЕТОЧНЫЙ РЕЙВ · 18+', w / 2, h * 0.62);
+      lg.fillText('SHRIMP RAVE · 18+', w / 2, h * 0.62);
       lg.font = '700 9px "JetBrains Mono", monospace';
       lg.fillStyle = this.rgba(pal.ledA, 0.7);
-      lg.fillText('СЕГОДНЯ · ВСЮ НОЧЬ · БЕЗ ОСТАНОВКИ', w / 2, h * 0.76);
+      lg.fillText('TONIGHT · ALL NIGHT · NONSTOP', w / 2, h * 0.76);
       if (pulse > 0.55) {
         lg.fillStyle = 'rgba(255,255,255,0.08)';
         lg.fillRect(0, Math.random() * h, w, 3);
@@ -617,6 +1287,130 @@ export class ClubScene {
       lg.fillStyle = this.rgba(pal.ledA, 0.25 + pulse * 0.2);
       const lineW = w * 0.7;
       lg.fillRect((w - lineW) / 2, h * 0.52, lineW, 2);
+    } else if (mode === 'dust') {
+      const cx = w / 2;
+      const cy = h / 2;
+      // Warm haze so the motes sit in amber dust, not on pure black.
+      const wash = lg.createRadialGradient(cx, cy, 2, cx, cy, w * 0.5);
+      wash.addColorStop(0, this.rgba(pal.ledB, 0.2 * dim));
+      wash.addColorStop(0.55, this.rgba(pal.ledA, 0.07 * dim));
+      wash.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = wash;
+      lg.fillRect(0, 0, w, h);
+      // 80 index-derived motes: golden-ratio radius, clock-driven orbit,
+      // inner motes spinning faster so the field reads as a vortex.
+      for (let i = 0; i < 80; i++) {
+        const rf = (i * 0.618034) % 1;
+        const orbit = h * (0.12 + rf * 0.5) * (1 + pulse * 0.08);
+        const a = i * 2.399963 + t * (0.05 + (1 - rf) * 0.09);
+        const s = 1.6 + (1 - rf) * 2.2;
+        lg.fillStyle = this.rgba(i % 3 ? pal.ledA : pal.ledC, (0.35 + rf * 0.55) * dim);
+        lg.fillRect(cx + Math.cos(a) * orbit, cy + Math.sin(a) * orbit * 0.62, s, s);
+      }
+      // Stacked discs fake a soft central burst without a blur pass.
+      for (let i = 0; i < 3; i++) {
+        lg.fillStyle = this.rgba(i === 2 ? pal.ledB : pal.ledC, 0.16 * dim);
+        lg.beginPath();
+        lg.arc(cx, cy, (10 + i * 9) * (1 + pulse * 0.3), 0, TAU);
+        lg.fill();
+      }
+      lg.strokeStyle = this.rgba(pal.ledA, 0.45 * dim);
+      lg.lineWidth = 1.5;
+      lg.beginPath();
+      lg.arc(cx, cy, h * 0.46 * (1 + pulse * 0.02), 0, TAU);
+      lg.stroke();
+    } else if (mode === 'jungle') {
+      lg.fillStyle = this.rgba(pal.ledB, 0.08);
+      lg.fillRect(0, 0, w, h);
+      for (let s = 0; s < 5; s++) {
+        const x0 = w * (0.1 + s * 0.2);
+        const sway = Math.sin(t * 0.03 + s * 1.7) * w * 0.045;
+        const topX = x0 + sway;
+        const topY = h * (0.16 + (s % 3) * 0.09);
+        const qx = x0 + sway * 0.4;
+        const qy = h * 0.55;
+        lg.strokeStyle = this.rgba(pal.ledB, 0.8 * dim);
+        lg.lineWidth = 2.4;
+        lg.beginPath();
+        lg.moveTo(x0, h + 2);
+        lg.quadraticCurveTo(qx, qy, topX, topY);
+        lg.stroke();
+        // Leaves sit on the quadratic at fixed u, rotated to its tangent.
+        for (let l = 0; l < 3; l++) {
+          const u = 0.45 + l * 0.2;
+          const iu = 1 - u;
+          const lx = iu * iu * x0 + 2 * iu * u * qx + u * u * topX;
+          const ly = iu * iu * (h + 2) + 2 * iu * u * qy + u * u * topY;
+          const ang = Math.atan2(2 * iu * (qy - h - 2) + 2 * u * (topY - qy), 2 * iu * (qx - x0) + 2 * u * (topX - qx));
+          lg.beginPath();
+          lg.ellipse(lx, ly, 10 - l * 1.4, 4.2 - l * 0.5, ang + (l % 2 ? 0.9 : -0.9), 0, TAU);
+          lg.fillStyle = this.rgba(l % 2 ? pal.ledA : pal.ledC, (0.55 - l * 0.1) * dim);
+          lg.fill();
+        }
+      }
+      for (let i = 0; i < 12; i++) {
+        const sx = ((i * 0.618034) % 1) * w;
+        const sy = h * (0.08 + ((i * 0.383) % 1) * 0.55) + Math.sin(t * 0.06 + i) * 4;
+        lg.fillStyle = this.rgba(pal.ledC, (0.35 + 0.4 * Math.abs(Math.sin(t * 0.05 + i * 1.3))) * dim);
+        lg.fillRect(sx, sy, 2, 2);
+      }
+      // Slow scan beam sweeping the canopy, brightening with the kick.
+      const by = ((t * 0.03) % 1) * h;
+      lg.fillStyle = this.rgba(pal.ledC, (0.05 + pulse * 0.03) * dim);
+      lg.fillRect(0, by, w, 9);
+      lg.fillStyle = this.rgba(pal.ledA, 0.14 * dim);
+      lg.fillRect(0, by + 4, w, 1.5);
+    } else if (mode === 'dawn') {
+      const hy = h * 0.74;
+      const sky = lg.createLinearGradient(0, 0, 0, hy);
+      sky.addColorStop(0, this.rgba(pal.ledB, 0.1 * dim));
+      sky.addColorStop(0.55, this.rgba(pal.ledB, 0.26 * dim));
+      sky.addColorStop(1, this.rgba(pal.ledA, 0.5 * dim));
+      lg.fillStyle = sky;
+      lg.fillRect(0, 0, w, hy);
+      // Water below the horizon stays colder than the sky.
+      const water = lg.createLinearGradient(0, hy, 0, h);
+      water.addColorStop(0, this.rgba(pal.ledA, 0.22 * dim));
+      water.addColorStop(1, this.rgba(pal.ledB, 0.08 * dim));
+      lg.fillStyle = water;
+      lg.fillRect(0, hy, w, h - hy);
+      // Off-centre so the DJ and the wall crops do not hide the signature sun.
+      const sx = w * 0.26;
+      const sy = h * 0.55;
+      lg.strokeStyle = this.rgba(pal.ledC, 0.14 * dim);
+      lg.lineWidth = 2;
+      for (let i = 0; i < 9; i++) {
+        const a = -Math.PI * 0.92 + (i / 8) * Math.PI * 0.84;
+        const len = h * (0.18 + 0.12 * Math.abs(Math.sin(t * 0.02 + i * 0.9)));
+        lg.beginPath();
+        lg.moveTo(sx + Math.cos(a) * h * 0.12, sy + Math.sin(a) * h * 0.12);
+        lg.lineTo(sx + Math.cos(a) * (h * 0.12 + len), sy + Math.sin(a) * (h * 0.12 + len));
+        lg.stroke();
+      }
+      // Pulse widens the sun's glow; the disc sits on top of it.
+      const glow = lg.createRadialGradient(sx, sy, 1, sx, sy, h * (0.34 + pulse * 0.14));
+      glow.addColorStop(0, this.rgba(pal.ledC, 0.4 * dim));
+      glow.addColorStop(0.45, this.rgba(pal.ledA, 0.14 * dim));
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = glow;
+      lg.fillRect(0, 0, w, hy);
+      lg.fillStyle = this.rgba(pal.ledC, 0.95 * dim);
+      lg.beginPath();
+      lg.arc(sx, sy, h * (0.085 + pulse * 0.012), 0, TAU);
+      lg.fill();
+      lg.strokeStyle = this.rgba(pal.ledC, 0.7 * dim);
+      lg.lineWidth = 1.5;
+      lg.beginPath();
+      lg.moveTo(0, hy);
+      lg.lineTo(w, hy);
+      lg.stroke();
+      // Broken reflection: short horizontal streaks, tapering with depth.
+      for (let i = 0; i < 7; i++) {
+        const rw = h * 0.34 * (1 - i * 0.12) * (0.7 + 0.3 * Math.abs(Math.sin(t * 0.04 + i * 1.4)));
+        const ry = hy + 4 + i * ((h - hy - 4) / 7);
+        lg.fillStyle = this.rgba(i % 2 ? pal.ledA : pal.ledC, (0.3 - i * 0.032) * dim);
+        lg.fillRect(sx - rw / 2, ry, rw, 1.5);
+      }
     } else {
       const cell = 14;
       for (let yy = 0; yy < h; yy += cell) {
@@ -791,11 +1585,11 @@ export class ClubScene {
     g.shadowColor = pal.ledA;
     g.shadowBlur = 22;
     g.fillStyle = 'rgba(255,240,248,0.96)';
-    g.fillText('БАР', bw * 0.5, y0 + bh * 0.095);
+    g.fillText('BAR', bw * 0.5, y0 + bh * 0.095);
     g.shadowBlur = 0;
     g.font = '700 8px "JetBrains Mono", monospace';
     g.fillStyle = this.rgba(pal.ledB, 0.85);
-    g.fillText('ТОКСИЧНЫЙ ПРИЛИВ', bw * 0.5, y0 + bh * 0.095 + 15);
+    g.fillText('TOXIC TIDE', bw * 0.5, y0 + bh * 0.095 + 15);
     g.restore();
 
     // bartender: upper body behind the counter, shaking something illegal
@@ -884,12 +1678,12 @@ export class ClubScene {
     g.fillText('TOTENGARNELE', px + pw / 2, py + ph - 26);
     g.font = '700 6px "JetBrains Mono", monospace';
     g.fillStyle = this.rgba(pal.ledB, 0.7);
-    g.fillText('ЖИВЫЕ КРЕВЕТКИ · КАЖДУЮ НОЧЬ', px + pw / 2, py + ph - 13);
+    g.fillText('LIVE SHRIMP · EVERY NIGHT', px + pw / 2, py + ph - 13);
 
     g.font = '700 7px "JetBrains Mono", monospace';
     g.textAlign = 'center';
     g.fillStyle = this.rgba(pal.ledC, 0.35);
-    g.fillText('КРЕВЕТКА · ЛЁД · СТРАХ', bw * 0.5, H - 14);
+    g.fillText('SHRIMP · ICE · FEAR', bw * 0.5, H - 14);
 
     // glasses on the counter
     for (let i = 0; i < 4; i++) {
@@ -905,6 +1699,26 @@ export class ClubScene {
       g.strokeRect(gx + 0.5, gy - 11.5, 6, 11);
     }
 
+    // the bar shrimp, holding its own drink
+    const bsPose = Math.floor(state.stepFloat * 0.32 + 2) % 6;
+    const bsColor = (this.djPalette + 4) % 12;
+    const bsH = Math.max(22, bh * 0.05);
+    const bsX = bw * 0.86;
+    const bsY = counterY - (bsX / bw) * 10 - 1;
+    const bsBob = -Math.abs(Math.sin(state.beat * Math.PI)) * 2.2;
+    g.save();
+    g.globalAlpha = 0.95;
+    g.drawImage(
+      this.sprites.bodies[bsColor][bsPose],
+      bsX - bsH * 0.39, bsY - bsH + bsBob, bsH * 0.78, bsH,
+    );
+    g.restore();
+    g.fillStyle = 'rgba(190,240,255,0.16)';
+    rr(g, bsX + bsH * 0.26, bsY - 10, 6, 10, 1.5);
+    g.fill();
+    g.fillStyle = this.rgba(SHRIMP_COLORS[(bsColor + 3) % 12].main, 0.7);
+    g.fillRect(bsX + bsH * 0.26 + 0.8, bsY - 6, 4.4, 5);
+
     // hover affordance
     if (this.hoverBar) {
       g.strokeStyle = this.rgba(pal.ledC, 0.6);
@@ -913,7 +1727,7 @@ export class ClubScene {
       g.font = '700 9px "JetBrains Mono", monospace';
       g.textAlign = 'center';
       g.fillStyle = this.rgba(pal.ledC, 0.9);
-      g.fillText('[ ОТКРЫТЬ МЕНЮ · B ]', bw * 0.5, counterY + 72);
+      g.fillText('[ OPEN MENU · B ]', bw * 0.5, counterY + 72);
     }
     g.restore();
   }
@@ -1021,56 +1835,8 @@ export class ClubScene {
     g.fillStyle = this.rgba(pal.ledA, 0.65);
     g.fillText('LIVE · SHRIMP UNIT', cx, deskY + deskH * 0.7);
 
-    // decks + mixer
-    for (const side of [-1, 1]) {
-      const dx = cx + side * bw * 0.31;
-      const dy = deskY - H * 0.008;
-      const dw = bw * 0.19;
-      const dh = H * 0.058;
-      g.fillStyle = '#14101f';
-      rr(g, dx - dw / 2, dy - dh, dw, dh, 4);
-      g.fill();
-      g.strokeStyle = 'rgba(255,255,255,0.09)';
-      g.lineWidth = 1;
-      g.stroke();
-      const px = dx - dw * 0.17;
-      const py = dy - dh * 0.5;
-      const pr = dh * 0.3;
-      g.fillStyle = '#050309';
-      g.beginPath(); g.arc(px, py, pr, 0, TAU); g.fill();
-      g.strokeStyle = this.rgba(side < 0 ? pal.ledA : pal.ledB, 0.85);
-      g.lineWidth = 1.6;
-      g.beginPath(); g.arc(px, py, pr, 0, TAU); g.stroke();
-      const ang = state.stepFloat * (side < 0 ? 1.2 : -1.5);
-      g.strokeStyle = 'rgba(255,255,255,0.55)';
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.moveTo(px, py);
-      g.lineTo(px + Math.cos(ang) * pr * 0.75, py + Math.sin(ang) * pr * 0.75);
-      g.stroke();
-      for (let i = 0; i < 3; i++) {
-        g.fillStyle = i === Math.floor(state.stepFloat) % 3
-          ? this.rgba(pal.ledA, 0.95)
-          : 'rgba(255,255,255,0.1)';
-        g.fillRect(dx + dw * 0.08, dy - dh * 0.82 + i * dh * 0.22, dw * 0.16, dh * 0.1);
-      }
-    }
-
-    const mw = bw * 0.16;
-    g.fillStyle = '#100c1a';
-    rr(g, cx - mw / 2, deskY - H * 0.045, mw, H * 0.04, 3);
-    g.fill();
-    for (let i = 0; i < 3; i++) {
-      const fx = cx - mw / 2 + mw * (0.25 + i * 0.25);
-      g.strokeStyle = 'rgba(255,255,255,0.12)';
-      g.lineWidth = 1;
-      g.beginPath();
-      g.moveTo(fx, deskY - H * 0.041);
-      g.lineTo(fx, deskY - H * 0.011);
-      g.stroke();
-      g.fillStyle = this.rgba(pal.ledB, 0.75);
-      g.fillRect(fx - 1.8, deskY - H * 0.041 + (state.stepFloat * 5 + i * 7) % (H * 0.024), 3.6, 2);
-    }
+    // decks + CDJs + 4-channel mixer + drum machine, then the side rack
+    this.drawBoothGear(g, pal, state, pulse, t, cx, deskY, bw, deskH);
 
     g.restore();
 
@@ -1081,6 +1847,321 @@ export class ClubScene {
     g.fillStyle = dg;
     g.fillRect(cx - bw * 0.75, deskY - H * 0.08, bw * 1.5, H * 0.24);
     void t;
+  }
+
+  /**
+   * The booth rig: two decks with platters, two CDJs, a four-channel mixer,
+   * a 16-pad drum machine on the left wing, and a rack with a laptop (live
+   * waveform), FX unit, fan and cup on the right wing. Everything sits on a
+   * surface; nothing floats over the DJ. Front-face displays are drawn last so
+   * they read over the desk panel.
+   */
+  drawBoothGear(g, pal, state, pulse, t, cx, deskY, bw, deskH) {
+    const { H } = this;
+    const st = state.stepFloat ?? 0;
+    const lvl = clamp(state.level ?? 0.6, 0, 1);
+    const kick = clamp(state.kickPulse ?? 0, 0, 1.2);
+    const gb = deskY - H * 0.004;
+    const deckW = bw * 0.158;
+    const deckH = H * 0.056;
+    const cdjW = bw * 0.108;
+    const cdjH = H * 0.042;
+    const mixW = bw * 0.19;
+    const mixH = H * 0.052;
+    const gap = bw * 0.008;
+    const total = deckW * 2 + cdjW * 2 + mixW + gap * 4;
+    let ux = cx - total / 2;
+    const deckL = ux;
+    ux += deckW + gap;
+    const cdjL = ux;
+    ux += cdjW + gap;
+    const mixX = ux;
+    ux += mixW + gap;
+    const cdjR = ux;
+    ux += cdjW + gap;
+    const deckR = ux;
+
+    const shell = (x, y, w, h, r) => {
+      g.fillStyle = '#14101f';
+      rr(g, x, y, w, h, r);
+      g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.09)';
+      g.lineWidth = 1;
+      g.stroke();
+    };
+
+    // Cables first, under the hardware.
+    g.strokeStyle = 'rgba(0,0,0,0.7)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(deckL + deckW * 0.86, gb - deckH * 0.18);
+    g.quadraticCurveTo(cdjL + cdjW * 0.5, gb + 2, mixX + mixW * 0.12, gb - mixH * 0.16);
+    g.moveTo(deckR + deckW * 0.14, gb - deckH * 0.18);
+    g.quadraticCurveTo(cdjR + cdjW * 0.5, gb + 2, mixX + mixW * 0.88, gb - mixH * 0.16);
+    g.stroke();
+
+    const drawDeck = (x, side) => {
+      shell(x, gb - deckH, deckW, deckH, 4);
+      const pr = deckH * 0.3;
+      const px = x + deckW * 0.3;
+      const py = gb - deckH * 0.5;
+      g.fillStyle = '#050309';
+      g.beginPath(); g.arc(px, py, pr, 0, TAU); g.fill();
+      g.strokeStyle = this.col(side < 0 ? pal.ledA : pal.ledB, 0.85);
+      g.lineWidth = 1.6;
+      g.beginPath(); g.arc(px, py, pr, 0, TAU); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.1)';
+      g.lineWidth = 0.8;
+      g.beginPath(); g.arc(px, py, pr * 0.6, 0, TAU); g.stroke();
+      g.fillStyle = this.col(pal.ledB, 0.5);
+      g.beginPath(); g.arc(px, py, pr * 0.18, 0, TAU); g.fill();
+      const ang = st * (side < 0 ? 1.15 : -1.4) + (side < 0 ? 0.4 : 1.9);
+      g.strokeStyle = 'rgba(255,255,255,0.55)';
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(px, py);
+      g.lineTo(px + Math.cos(ang) * pr * 0.78, py + Math.sin(ang) * pr * 0.78);
+      g.stroke();
+      // three hot-cue pads
+      for (let i = 0; i < 3; i++) {
+        const on = Math.floor(st * 0.5 + i) % 3 === i;
+        g.fillStyle = on ? this.col(pal.ledA, 0.95) : 'rgba(255,255,255,0.09)';
+        g.fillRect(x + deckW * 0.6, gb - deckH * 0.84 + i * deckH * 0.24, deckW * 0.3, deckH * 0.16);
+      }
+      // pitch fader
+      const fy = gb - deckH * 0.78 + ((st * 0.02 + (side < 0 ? 0.3 : 0.65)) % 1) * deckH * 0.5;
+      g.fillStyle = this.col(pal.ledC, 0.55);
+      g.fillRect(x + deckW * 0.06, fy, deckW * 0.075, 2.2);
+    };
+
+    const drawCdj = (x, side) => {
+      shell(x, gb - cdjH, cdjW, cdjH, 3);
+      const jr = cdjH * 0.29;
+      const jx = x + cdjW * 0.3;
+      const jy = gb - cdjH * 0.52;
+      g.fillStyle = '#050309';
+      g.beginPath(); g.arc(jx, jy, jr, 0, TAU); g.fill();
+      g.strokeStyle = this.col(side < 0 ? pal.ledB : pal.ledA, 0.7);
+      g.lineWidth = 1.2;
+      g.beginPath(); g.arc(jx, jy, jr, 0, TAU); g.stroke();
+      const jang = st * (side < 0 ? 1.7 : -1.9) + 0.7;
+      g.strokeStyle = 'rgba(255,255,255,0.4)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(jx, jy);
+      g.lineTo(jx + Math.cos(jang) * jr * 0.8, jy + Math.sin(jang) * jr * 0.8);
+      g.stroke();
+      // display: four segments chasing the track progress
+      const dx = x + cdjW * 0.56;
+      const dy = gb - cdjH * 0.86;
+      const dw = cdjW * 0.34;
+      g.fillStyle = '#04070a';
+      g.fillRect(dx, dy, dw, cdjH * 0.26);
+      const prog = (st * 0.008 + (side < 0 ? 0.2 : 0.55)) % 1;
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = i / 4 <= prog ? this.col(pal.ledC, 0.75) : 'rgba(255,255,255,0.08)';
+        g.fillRect(dx + 1 + i * (dw / 4), dy + 1, dw / 4 - 1.5, cdjH * 0.26 - 2);
+      }
+      // play button
+      g.fillStyle = this.col(pal.ledA, 0.5 + kick * 0.4);
+      g.fillRect(x + cdjW * 0.58, gb - cdjH * 0.4, cdjW * 0.1, cdjH * 0.18);
+      g.fillStyle = 'rgba(255,255,255,0.14)';
+      g.fillRect(x + cdjW * 0.72, gb - cdjH * 0.4, cdjW * 0.1, cdjH * 0.18);
+    };
+
+    // mixer: four channels, each with a live fader and a level strip
+    shell(mixX, gb - mixH, mixW, mixH, 3);
+    for (let ch = 0; ch < 4; ch++) {
+      const sx = mixX + mixW * (0.15 + ch * 0.235);
+      g.fillStyle = 'rgba(255,255,255,0.1)';
+      g.fillRect(sx, gb - mixH * 0.72, 1.4, mixH * 0.44);
+      const f = 0.25 + 0.45 * Math.abs(Math.sin(st * 0.18 + ch * 1.9 + t * 0.3)) + lvl * 0.15;
+      const fy = gb - mixH * (0.28 + 0.44 * clamp(f, 0, 1));
+      g.fillStyle = this.col(ch % 2 ? pal.ledB : pal.ledA, 0.92);
+      g.fillRect(sx - 2.2, fy, 5.6, 2.4);
+      const vu = clamp(0.15 + lvl * 0.55 + (ch === 0 ? kick * 0.25 : 0), 0, 1);
+      g.fillStyle = this.col(pal.ledC, 0.45);
+      g.fillRect(sx - 3.4, gb - mixH * 0.92, 6, mixH * 0.12 * vu);
+    }
+    g.fillStyle = 'rgba(255,255,255,0.1)';
+    g.fillRect(mixX + mixW * 0.2, gb - mixH * 0.08, mixW * 0.6, 1.4);
+    const cf = 0.5 + 0.44 * Math.sin(t * 0.09);
+    g.fillStyle = this.col(pal.ledC, 0.85);
+    g.fillRect(mixX + mixW * (0.2 + 0.6 * cf), gb - mixH * 0.12, 2.6, 4);
+
+    drawDeck(deckL, -1);
+    drawCdj(cdjL, -1);
+    drawCdj(cdjR, 1);
+    drawDeck(deckR, 1);
+
+    // 16-pad drum machine on the left wing of the desk
+    const dpX = cx - bw * 0.5 + 2;
+    const dpY = deskY - H * 0.042;
+    const dpW = bw * 0.118;
+    const dpH = H * 0.038;
+    shell(dpX, dpY, dpW, dpH, 3);
+    const cell = clamp((dpH - 10) / 4 - 1.5, 2.5, 7);
+    const step = Math.floor(st * 0.5);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        const k = r * 4 + c;
+        const on = (k + step) % 16 < 4 || (kick > 0.55 && k % 4 === 0);
+        g.fillStyle = on ? this.col(pal.ledA, 0.9) : 'rgba(255,255,255,0.1)';
+        g.fillRect(dpX + 4 + c * (cell + 1.2), dpY + 5 + r * (cell + 1.2), cell, cell);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      g.fillStyle = '#050309';
+      g.beginPath();
+      g.arc(dpX + dpW * 0.8, dpY + dpH * (0.35 + i * 0.3), 2, 0, TAU);
+      g.fill();
+      g.strokeStyle = this.col(pal.ledB, 0.7);
+      g.lineWidth = 0.8;
+      g.stroke();
+    }
+
+    // Rack at the right wing: a flight case lifts it clear of the crowd so the
+    // FX knobs and LEDs stay in the desk crop. Laptop sits on top.
+    const rackW = bw * 0.158;
+    const rackX = cx + bw * 0.5;
+    const rackH = H * 0.073;
+    const rackY = deskY - H * 0.057;
+    g.fillStyle = '#08060e';
+    rr(g, rackX - 2, rackY + rackH, rackW + 4, H * 0.055, 2);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.lineWidth = 1;
+    g.stroke();
+    g.fillStyle = '#0b0812';
+    rr(g, rackX, rackY, rackW, rackH, 3);
+    g.fill();
+    g.strokeStyle = this.col(pal.ledA, 0.25);
+    g.lineWidth = 1;
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.05)';
+    g.fillRect(rackX + 3, rackY + 3, rackW - 6, 1.5);
+    const unitH = (rackH - 8) / 4;
+    for (let u = 0; u < 4; u++) {
+      const uy = rackY + 6 + u * unitH;
+      g.fillStyle = u === 0 ? '#161020' : '#100c18';
+      g.fillRect(rackX + 4, uy, rackW - 8, unitH - 1.6);
+      // FX unit (top row) gets three knobs and a lit display
+      if (u === 0) {
+        for (let k = 0; k < 3; k++) {
+          g.strokeStyle = this.col(pal.ledC, 0.5);
+          g.lineWidth = 0.8;
+          g.beginPath();
+          g.arc(rackX + 12 + k * 9, uy + unitH * 0.5, 2.2, 0, TAU);
+          g.stroke();
+          g.fillStyle = this.col(pal.ledA, 0.6);
+          g.fillRect(rackX + 11 + k * 9, uy + unitH * 0.35, 1.2, 2.4);
+        }
+        g.fillStyle = this.col(pal.ledB, 0.5 + pulse * 0.3);
+        g.fillRect(rackX + rackW - 20, uy + unitH * 0.34, 13, unitH * 0.3);
+      } else {
+        for (let k = 0; k < 4; k++) {
+          const on = (Math.floor(st * 0.6) + u + k) % 4 === 0;
+          g.fillStyle = on ? this.col(pal.ledC, 0.8) : 'rgba(255,255,255,0.08)';
+          g.fillRect(rackX + 8 + k * 8, uy + unitH * 0.4, 2.4, 2.4);
+        }
+      }
+    }
+
+    // Laptop on the rack: live waveform + moving playhead.
+    const lapW = rackW * 0.86;
+    const lapX = rackX + (rackW - lapW) / 2;
+    const scrH = rackH * 0.5;
+    const scrY = rackY - scrH - 3;
+    g.beginPath();
+    g.moveTo(lapX + 3, scrY);
+    g.lineTo(lapX + lapW - 3, scrY);
+    g.lineTo(lapX + lapW - 7, scrY + scrH);
+    g.lineTo(lapX + 7, scrY + scrH);
+    g.closePath();
+    g.fillStyle = '#0a0812';
+    g.fill();
+    g.strokeStyle = this.col(pal.ledA, 0.3);
+    g.lineWidth = 1;
+    g.stroke();
+    g.fillStyle = '#04070a';
+    g.fillRect(lapX + 5, scrY + 3, lapW - 10, scrH - 6);
+    g.strokeStyle = 'rgba(80,140,255,0.14)';
+    g.lineWidth = 0.8;
+    g.beginPath();
+    for (let i = 1; i < 3; i++) {
+      g.moveTo(lapX + 5, scrY + 3 + (scrH - 6) * (i / 3));
+      g.lineTo(lapX + lapW - 5, scrY + 3 + (scrH - 6) * (i / 3));
+    }
+    g.stroke();
+    g.strokeStyle = this.col(pal.ledA, 0.9);
+    g.lineWidth = 1;
+    g.beginPath();
+    const wx0 = lapX + 7;
+    const ww = lapW - 14;
+    for (let i = 0; i <= 18; i++) {
+      const x = wx0 + (i / 18) * ww;
+      const y = scrY + scrH * 0.5
+        + Math.sin(i * 0.7 + st * 0.9) * scrH * 0.16 * (0.5 + lvl)
+        + Math.sin(i * 1.9 - st * 0.4) * scrH * 0.06;
+      if (i) g.lineTo(x, y);
+      else g.moveTo(x, y);
+    }
+    g.stroke();
+    const playX = wx0 + ((st * 0.01) % 1) * ww;
+    g.fillStyle = this.col(pal.ledC, 0.65);
+    g.fillRect(playX, scrY + 3, 1, scrH - 6);
+    g.fillStyle = '#1a1526';
+    g.fillRect(lapX + 5, rackY - 3, lapW - 10, 3);
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillRect(lapX + 9, rackY - 2, lapW - 18, 1);
+
+    // Desk fan on the right wing, behind the deck.
+    const fx = cx + bw * 0.42;
+    const fy = deskY - H * 0.045;
+    g.strokeStyle = 'rgba(255,255,255,0.16)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(fx, fy + 8);
+    g.lineTo(fx, deskY - 1);
+    g.stroke();
+    g.fillStyle = '#0b0812';
+    g.beginPath(); g.arc(fx, fy, 10, 0, TAU); g.fill();
+    g.strokeStyle = this.col(pal.ledC, 0.25);
+    g.lineWidth = 0.9;
+    g.stroke();
+    g.save();
+    g.translate(fx, fy);
+    g.rotate(t * (this.calm ? 1.4 : 7));
+    g.fillStyle = this.col(pal.ledC, 0.28);
+    for (let b = 0; b < 3; b++) {
+      g.rotate(TAU / 3);
+      g.beginPath();
+      g.ellipse(0, -4.2, 1.5, 4.4, 0, 0, TAU);
+      g.fill();
+    }
+    g.restore();
+    g.fillStyle = this.col(pal.ledA, 0.6);
+    g.beginPath(); g.arc(fx, fy, 1.3, 0, TAU); g.fill();
+
+    // Cup at the very end of the desk.
+    const cupX = cx + bw * 0.472;
+    const cupY = deskY - H * 0.014;
+    g.fillStyle = 'rgba(190,240,255,0.14)';
+    rr(g, cupX, cupY, 7, 12, 1.5);
+    g.fill();
+    g.fillStyle = this.col(pal.ledB, 0.7);
+    g.fillRect(cupX + 1, cupY + 4, 5, 6);
+    g.strokeStyle = 'rgba(255,255,255,0.25)';
+    g.lineWidth = 0.8;
+    g.strokeRect(cupX + 0.4, cupY + 0.4, 6.2, 11.2);
+    g.strokeStyle = this.col(pal.ledC, 0.4);
+    g.beginPath();
+    g.moveTo(cupX + 4, cupY + 1);
+    g.lineTo(cupX + 6, cupY - 4);
+    g.stroke();
+
+    // Front-face displays, drawn over the panel.
+    this.drawMiniScreens(g, pal, state, pulse, 'booth');
   }
 
   // =====================================================================
@@ -1205,15 +2286,6 @@ export class ClubScene {
         g.drawImage(spr, -sh * 0.45, -sh * 0.95, sh, sh);
         this.drawAccessories(g, -sh * 0.45, -sh * 0.95, sh, sh, pose, false, true, sf.color);
         g.restore();
-        // hands holding the surfer up
-        g.strokeStyle = 'rgba(0,0,0,0.5)';
-        g.lineWidth = 3;
-        for (let i = -2; i <= 2; i++) {
-          g.beginPath();
-          g.moveTo(x + i * sh * 0.16, y + sh * 0.12);
-          g.lineTo(x + i * sh * 0.2, y + sh * 0.34);
-          g.stroke();
-        }
       }
     }
   }
@@ -1224,6 +2296,7 @@ export class ClubScene {
 
   drawLasers(g, pal, state, pulse, t, heat) {
     const { W, H } = this;
+    if (this.calm) return;
     if (heat < 0.45 && state.section.name === 'break') return;
     g.save();
     g.globalCompositeOperation = 'lighter';
@@ -1399,17 +2472,6 @@ export class ClubScene {
       g.beginPath();
       g.ellipse(x, H * 1.02, h * 0.36, h * 0.42, 0, Math.PI, 0);
       g.fill();
-      // antennae
-      g.strokeStyle = 'rgba(0,0,0,0.8)';
-      g.lineWidth = 2;
-      g.beginPath();
-      g.moveTo(x - h * 0.1, H * 0.74);
-      g.quadraticCurveTo(x - h * 0.3, H * 0.62, x - h * 0.22, H * 0.55);
-      g.stroke();
-      g.beginPath();
-      g.moveTo(x + h * 0.1, H * 0.74);
-      g.quadraticCurveTo(x + h * 0.3, H * 0.6, x + h * 0.26, H * 0.54);
-      g.stroke();
     }
     g.restore();
 

@@ -13,14 +13,62 @@ import { SampleBank } from './samples.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+/**
+ * Kick voicing. The old voice put a full-band 909 sample and a 4.6x pitch
+ * sweep into a hot bus, which read as a dull thud plus a limiter slam.
+ * Measured offline (see the A1 report): bus peak -3.0 dBFS worst case
+ * (under the -2.2 dBFS limiter), 150-400 Hz <= -28 dB below the body band,
+ * beater -4.1..-5.7 dB below the body peak.
+ */
+const KICK_BUS = 0.68;          // bus trim: keeps the 1 ms limiter out of the kick
+const KICK_BODY = 0.55;         // envelope peak per unit velocity
+const KICK_TRI = 0.09;          // 2nd harmonic, was 0.32 with a 2.1x->0.5x sweep
+const KICK_SWEEP_RATIO = 2.2;   // was 4.6x
+const KICK_SWEEP_TIME = 0.05;
+const KICK_TAIL_RATIO = 0.92;
+const KICK_DECAY_MAX = 0.32;
+const KICK_CLICK = 1.68;        // beater gain; after the 6.5 kHz LP it sits ~-4.6 dB under the body
+const KICK_CLICK_TIME = 0.005;
+const KICK_CLICK_ATTACK = 0.0003;
+const KICK_SUB_GAIN = 0.2;
+const KICK_SUB_LP = 140;
+const KICK_SUB_MAX = 0.3;
+/** Fallbacks if the bank meta predates `baseHz`; values measured from the WAV. */
+const KICK_BASE_HZ = { kick909: 38.5, kick808: 50.0 };
+
 const LAYERS = {
   intro: ['kick', 'hat'],
   build: ['kick', 'hat', 'openhat', 'clap', 'bass'],
-  drop: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc'],
+  drop: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'chop', 'arp'],
   break: ['pad', 'lead', 'sub'],
-  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead'],
+  // `hook` is the second melodic signature: it only enters in drop2, over the
+  // lead, so the second drop has a new element instead of a repeat.
+  drop2: ['kick', 'hat', 'openhat', 'clap', 'bass', 'acid', 'stab', 'perc', 'lead', 'hook', 'chop', 'arp'],
   outro: ['kick', 'hat', 'pad'],
 };
+
+/**
+ * Per-track groove contract. These defaults are the pre-groove behaviour, so a
+ * track without `groove` (or with a missing field) sounds exactly as before.
+ */
+export const GROOVE_DEFAULTS = Object.freeze({
+  hatGhost: 0.06,
+  clapGhost: 0.22,
+  percGhost: 0,
+  ride: 0,
+  space: 1,
+  human: 1,
+});
+
+/**
+ * Bars 5-6 of the first drop (0-based index 4-5) are a breathing window:
+ * drums only, so the second half of the drop has somewhere to go. The
+ * section itself stays `drop` for the UI and the arrangement filter.
+ */
+const RELEASE_LAYERS = ['kick', 'hat', 'openhat', 'clap'];
+
+/** The second drop lifts the lead/hook by two scale degrees. */
+const SECOND_DROP_LIFT = 2;
 
 /** 0 = rest, 1 = hit, 2 = accent, 0.5 = ghost */
 function hitAt(pattern, step) {
@@ -78,11 +126,13 @@ export class RaveAudio {
     this.autoAdvance = true;
     this.volume = 0.72;
     this.trackIndex = 0;
+    this._groove = GROOVE_DEFAULTS;
     this.pendingIndex = null;
     this.step = 0;
     this.nextTime = 0;
     this.trackBar = 0;
     this.curBar = 0;
+    this._barShift = 0;
     this.curSection = null;
     this.stepDur = 60 / 142 / 4;
     this.grid = [];
@@ -91,11 +141,27 @@ export class RaveAudio {
     this._levelBuf = null;
     this._timer = null;
     this._rng = 1234567;
+    this.seed = 1234567;
+    /** Running order as TRACKS indices; null means natural sequential order. */
+    this.order = null;
+    /** Position of the current track inside `order` (kept in sync, not trusted alone). */
+    this.orderPos = -1;
+    /** Set false before init (or via `?noworklet`) to force the setInterval clock. */
+    this.useWorklet = true;
+    this._usingWorklet = false;
+    this._clockNode = null;
+    /** Seeded fill variant for the current bar; -1 outside fill bars. */
+    this._fillVariant = -1;
     this._stabIdx = 0;
     this._lastAcidNote = null;
     this.samples = new SampleBank();
     this.openHatVoice = null;
     this._drinkKey = '';
+    this._soloKick = false;
+    this._soloPrev = null;
+    // Musical time the current outro tail was armed for; applyTrack compares
+    // it to the switch time to tell an auto hand-off from a manual jump.
+    this._outroTailAt = null;
   }
 
   nextRand() {
@@ -122,7 +188,9 @@ export class RaveAudio {
     this.comp.threshold.value = -14;
     this.comp.knee.value = 10;
     this.comp.ratio.value = 3.2;
-    this.comp.attack.value = 0.004;
+    // 12 ms lets the kick beater through before gain reduction: a 4 ms attack
+    // was flattening the transient and swallowing the sub.
+    this.comp.attack.value = 0.012;
     this.comp.release.value = 0.17;
 
     this.limiter = ctx.createDynamicsCompressor();
@@ -140,8 +208,10 @@ export class RaveAudio {
     this.analyser.smoothingTimeConstant = 0.55;
     this._levelBuf = new Float32Array(this.analyser.fftSize);
 
-    this.comp.connect(this.tape = this._dist(1.18));
-    this.tape.connect(this.limiter);
+    // The 1.18 tape stage was removed: normalising 1.18 -> 1.08 is a no-op and
+    // the shaper only ate headroom. Nothing loads the chain before the limiter
+    // any more, so the kick transient survives.
+    this.comp.connect(this.limiter);
     this.limiter.connect(this.master);
     this.master.connect(this.analyser);
     this.analyser.connect(ctx.destination);
@@ -149,15 +219,35 @@ export class RaveAudio {
     // Kick bypasses the sidechain so it keeps its face. Everything else
     // pumps against it.
     this.kickBus = ctx.createGain();
-    this.kickBus.gain.value = 0.92;
-    this.kickBus.connect(this.comp);
+    this.kickBus.gain.value = KICK_BUS;
+    // Pre-drop gap gate. Gabber/breakbeat put a kick on step 15, and the kick
+    // rumble is fed from this bus, so the arrangement hole needs its own gate
+    // here: closing only the music bus leaves the kick bus wide open.
+    this.kickGate = ctx.createGain();
+    this.kickGate.gain.value = 1;
+    this.kickBus.connect(this.kickGate);
+    this.kickGate.connect(this.comp);
+
+    // Sidechain low-shelf: sits between the ducked bus and the compressor, so
+    // it carves 110 Hz for the kick without touching the kick itself.
+    this.duckShelf = ctx.createBiquadFilter();
+    this.duckShelf.type = 'lowshelf';
+    this.duckShelf.frequency.value = 110;
+    this.duckShelf.gain.value = 0;
 
     this.duck = ctx.createGain();
     this.duck.gain.value = 1;
-    this.duck.connect(this.comp);
+    // Arrangement gap gate: placed after the ducked sum, so it also silences
+    // the reverb and delay returns, which bypass `musicGate`. The kick has its
+    // own gate because it bypasses the sidechain entirely.
+    this.gapGate = ctx.createGain();
+    this.gapGate.gain.value = 1;
+    this.duck.connect(this.duckShelf);
+    this.duckShelf.connect(this.gapGate);
+    this.gapGate.connect(this.comp);
 
     // --- music chain ------------------------------------------------------
-    // chorus -> arrangement filter -> drink filter -> shelf -> gate -> duck
+    // chorus -> arrangement filter -> drink filter -> shelf -> gate -> duck -> sidechain shelf
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = 0.9;
 
@@ -232,7 +322,11 @@ export class RaveAudio {
     this.revLP.type = 'lowpass';
     this.revLP.frequency.value = 6800;
     this.conv = ctx.createConvolver();
-    this.conv.buffer = makeReverb(ctx, 2.9);
+    // Four precomputed rooms; applyTrack picks one from fx.room (default 2 =
+    // the previous 2.9 s IR). Building them here keeps the switch allocation
+    // free at a bar boundary.
+    this.roomIRs = [1.4, 2.2, 2.9, 4.2].map((s) => makeReverb(ctx, s));
+    this.conv.buffer = this.roomIRs[2];
     this.revReturn = ctx.createGain();
     this.revReturn.gain.value = 0.38;
     this.revSend.connect(this.revPre);
@@ -276,6 +370,34 @@ export class RaveAudio {
     this.delayFilter.connect(this.delayGain);
     this.delayGain.connect(this.duck);
 
+    // --- kick rumble return ----------------------------------------------
+    // The shared send cannot carry sub: it is high-passed at 240 Hz and ducks
+    // with the music. This dedicated low return takes the kick bus directly,
+    // keeps everything under ~170 Hz and lands on the master, bypassing both
+    // revHP and duck. Low gain on purpose; it is a room, not a sub layer.
+    this.kickRevSend = ctx.createGain();
+    this.kickRevSend.gain.value = 0.12;
+    this.kickRevHP = ctx.createBiquadFilter();
+    this.kickRevHP.type = 'highpass';
+    this.kickRevHP.frequency.value = 28;
+    this.kickRevLP = ctx.createBiquadFilter();
+    this.kickRevLP.type = 'lowpass';
+    this.kickRevLP.frequency.value = 170;
+    this.kickRevConv = ctx.createConvolver();
+    this.kickRevConv.buffer = makeReverb(ctx, 0.65);
+    this.kickRevLP2 = ctx.createBiquadFilter();
+    this.kickRevLP2.type = 'lowpass';
+    this.kickRevLP2.frequency.value = 170;
+    this.kickRevReturn = ctx.createGain();
+    this.kickRevReturn.gain.value = 0.22;
+    this.kickGate.connect(this.kickRevSend);
+    this.kickRevSend.connect(this.kickRevHP);
+    this.kickRevHP.connect(this.kickRevLP);
+    this.kickRevLP.connect(this.kickRevConv);
+    this.kickRevConv.connect(this.kickRevLP2);
+    this.kickRevLP2.connect(this.kickRevReturn);
+    this.kickRevReturn.connect(this.master);
+
     // --- room tone --------------------------------------------------------
     const bed = ctx.createBufferSource();
     bed.buffer = this.brown;
@@ -288,7 +410,13 @@ export class RaveAudio {
     bedGain.gain.value = 0.02;
     bed.connect(bedFilter);
     bedFilter.connect(bedGain);
-    bedGain.connect(this.master);
+    // Separate gate for setSoloKick: bedGain rides an LFO, so zeroing it would
+    // still leak the LFO wobble. This node is a plain 1 -> 0 mute.
+    this.bedGain = bedGain;
+    this.bedSolo = ctx.createGain();
+    this.bedSolo.gain.value = 1;
+    bedGain.connect(this.bedSolo);
+    this.bedSolo.connect(this.master);
     bed.start();
 
     const lfo = ctx.createOscillator();
@@ -301,38 +429,110 @@ export class RaveAudio {
 
     await ctx.resume();
     await this.samples.load(ctx);
+    // The worklet is the preferred clock: it runs on the audio thread, so a
+    // backgrounded tab keeps scheduling instead of relying on throttled timers.
+    await this._initClock();
     this.ready = true;
     this.applyTrack(0, true);
     this.playing = true;
     this.startClock();
   }
 
-  applyTrack(index, silent = false) {
+  /**
+   * `?noworklet` and `audio.useWorklet = false` are the two opt-outs B and the
+   * owner can use without a rebuild. The query flag lives here (not in main)
+   * because the engine is also created by tests and tools.
+   */
+  _workletAllowed() {
+    if (this.useWorklet === false) return false;
+    const search = typeof location !== 'undefined' ? location.search : '';
+    return !/[?&]noworklet(?:[=&]|$)/.test(search);
+  }
+
+  /** Try to install the 1024-frame AudioWorklet clock; false means fallback. */
+  async _initClock() {
+    if (!this._workletAllowed()) return false;
+    if (!this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
+    try {
+      const base = (import.meta.env && import.meta.env.BASE_URL) || '/';
+      await this.ctx.audioWorklet.addModule(`${base}clock-worklet.js`);
+      const node = new AudioWorkletNode(this.ctx, 'rave-clock', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
+      node.port.onmessage = () => this.tick();
+      // The worklet emits silence; a connected output guarantees it is pulled.
+      node.connect(this.ctx.destination);
+      this._clockNode = node;
+      this._usingWorklet = true;
+      return true;
+    } catch (err) {
+      console.warn('[rave] clock worklet unavailable, using timer:', err.message);
+      this._usingWorklet = false;
+      return false;
+    }
+  }
+
+  /**
+   * Switch tracks. Single seam for auto-advance, `select` and next/prev: the
+   * track swap, the DJ hand-off and the intro impact all happen here, so no
+   * caller can change tracks without the transition. `at` is the musical time
+   * of the switch (the new bar); the lookahead scheduler may call this slightly
+   * before `currentTime` reaches it.
+   */
+  applyTrack(index, silent = false, at = 0) {
     this.trackIndex = index;
     this.track = TRACKS[index];
+    // Per-track room size: 0 = 1.4 s ... 3 = 4.2 s. Default 2 keeps the old
+    // 2.9 s tail for every track that does not author fx.room. Comparing the
+    // buffer first avoids truncating the room tail on a same-room transition.
+    if (this.conv && this.roomIRs) {
+      const r = Number.isFinite(this.track.fx?.room) ? clamp(this.track.fx.room, 0, 3) | 0 : 2;
+      const next = this.roomIRs[r];
+      if (this.conv.buffer !== next) this.conv.buffer = next;
+    }
+    this._groove = { ...GROOVE_DEFAULTS, ...(this.track.groove || {}) };
+    if (this.order) this.orderPos = this.order.indexOf(index);
     const beat = 60 / this.track.bpm;
     if (this.dL) {
       this.dL.delayTime.setTargetAtTime(beat * 0.75, this.ctx.currentTime, 0.05);
       this.dR.delayTime.setTargetAtTime(beat * 0.5, this.ctx.currentTime, 0.05);
     }
     this.stepDur = beat / 4;
-    this._lastAcidNote = null;
-    this.acidNotes = this.track.acid ? [...this.track.acid.notes] : null;
-    this.acidAcc = this.track.acid
-      ? (this.track.acid.acc || '.'.repeat(16)).split('').slice(0, 16)
-      : null;
-    if (!silent && this.playing) this.transitionSfx(this.ctx.currentTime + 0.02);
+    this._barShift = 0;
+    this._resetAcid();
+    if (!silent && this.playing) {
+      const now = this.ctx.currentTime;
+      const t = Math.max(at || now, now);
+      // Auto-advance has already armed the tail on the last outro bar. A manual
+      // jump has no outro bar to play, so it gets a short throw here: filter
+      // open plus echo tail, then the new intro's impact on its first bar.
+      if (!this._outroTailAt || Math.abs(t - this._outroTailAt) > 0.08) {
+        this._openFilter(t, 0.4);
+        this._tailThrow(t, Math.min(0.6, beat * 2));
+      }
+      this._landIntro(t);
+      this._outroTailAt = null;
+    }
   }
 
   startClock() {
     clearInterval(this._timer);
+    this._timer = null;
     this.nextTime = this.ctx.currentTime + 0.08;
     this.step = 0;
     this.trackBar = 0;
     this.curSection = null;
     this.grid = [];
     this.kickTimes = [];
-    this._timer = setInterval(() => this.tick(), 25);
+    this._resetGates(this.ctx.currentTime);
+    // Exactly one clock drives the scheduler. With the worklet active its port
+    // messages call tick(); otherwise the timer is the only source, so the two
+    // can never double-schedule a step.
+    if (!this._usingWorklet || !this._clockNode) {
+      this._timer = setInterval(() => this.tick(), 25);
+    }
     this.tick();
   }
 
@@ -362,20 +562,36 @@ export class RaveAudio {
 
   barBoundary(t) {
     if (this.pendingIndex != null) {
-      this.applyTrack(this.pendingIndex);
+      this.applyTrack(this.pendingIndex, false, t);
       this.pendingIndex = null;
       this.trackBar = 0;
       this.curSection = null;
     } else if (this.trackBar >= totalBars(this.track)) {
       if (this.autoAdvance) {
-        this.applyTrack((this.trackIndex + 1) % TRACKS.length);
+        this.applyTrack(this._walk(1), false, t);
       }
       this.trackBar = 0;
       this.curSection = null;
+      this._outroTailAt = null;
     }
     const sec = sectionForBar(this.track, this.trackBar);
     this.curSection = sec;
     this.curBar = this.trackBar;
+    // Per-track drums-only window inside a `drop`. The default keeps the old
+    // bars 5-6 (0-based index 4-5); a track may move or widen it.
+    const rel = this.track.release || [4, 5];
+    const release = sec.name === 'drop' && sec.index >= rel[0] && sec.index <= rel[1];
+    // Four-bar phrase movement: each track transposes its pitched layers by an
+    // in-key degree offset, repeated from the start every four bars.
+    const prog = this.track.prog || [0];
+    this._barShift = prog[Math.floor(this.curBar / 4) % prog.length] || 0;
+    // One seeded fill variant per fill bar (last bar of build/drop/drop2).
+    // Choosing it on the bar line means the RNG sequence — and therefore the
+    // variation — is reproducible from `setSeed`.
+    const fillBar = sec.last
+      && !release
+      && (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2');
+    this._fillVariant = fillBar ? Math.floor(this.nextRand() * 4) : -1;
     this.stepDur = 60 / this.track.bpm / 4;
     const barDur = this.stepDur * 16;
     this.trackBar++;
@@ -424,7 +640,16 @@ export class RaveAudio {
       }
     }
 
-    // Last two beats of a build: 16th gate on the music (kick stays).
+    // DJ hand-off: the last outro bar opens the arrangement filter and throws
+    // the bus into the delay/reverb returns. applyTrack() lands the switch and
+    // the new intro's impact on the next bar, so the tail belongs here — it has
+    // to play before the new track's first bar exists in the scheduler.
+    if (sec.name === 'outro' && sec.last && (this.autoAdvance || this.pendingIndex != null)) {
+      this.armOutroTail(t, barDur);
+    }
+
+    // Last two beats of a build: 16th gate on the music. The final 1/8 is left
+    // to the pre-drop gap below, so the stutter ends at step 14.
     if (sec.name === 'build' && sec.last) {
       const g = this.musicGate.gain;
       const beat = barDur / 4;
@@ -432,21 +657,45 @@ export class RaveAudio {
       const start = t + barDur - beat * 2;
       g.cancelScheduledValues(t);
       g.setValueAtTime(1, t);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 6; i++) {
         const s0 = start + i * gs;
         g.setValueAtTime(1, s0);
         g.linearRampToValueAtTime(0.12, s0 + 0.003);
         g.setValueAtTime(0.12, s0 + gs * 0.55);
         g.linearRampToValueAtTime(1, s0 + gs * 0.55 + 0.003);
       }
-      g.setValueAtTime(1, t + barDur);
     }
 
-    const padSections = sec.name === 'break' || sec.name === 'outro';
+    // Pre-drop gap: the last 1/8 of a build is a real hole. scheduleStep()
+    // writes nothing on steps 14-15; here both buses are closed, so neither a
+    // kick tail/rumble nor a music or return tail can bleed into the silence.
+    // The gates reopen on the bar line, where the drop's impact lands.
+    if (sec.name === 'build' && sec.last) {
+      const gapStart = t + barDur - barDur / 8;
+      for (const gate of [this.musicGate, this.kickGate, this.gapGate]) {
+        const g = gate.gain;
+        g.cancelScheduledValues(gapStart - 0.004);
+        g.setValueAtTime(1, gapStart - 0.004);
+        g.linearRampToValueAtTime(0.0001, gapStart);
+        g.setValueAtTime(0.0001, t + barDur - 0.002);
+        g.linearRampToValueAtTime(1, t + barDur);
+      }
+    }
+
+    // Tracks may opt the pad into the drops; `...this.track.pad` carries the
+    // `supersaw` flag into pad() unchanged. The release window stays
+    // drums-only even when the pad opts in. `brk.pad:false` disables the pad
+    // in the break only; the outro still gets it.
+    const breakPad = sec.name === 'break' && !(this.track.brk && this.track.brk.pad === false);
+    const padSections = breakPad || sec.name === 'outro'
+      || (!release && this.track.pad && this.track.pad.inDrop
+        && (sec.name === 'drop' || sec.name === 'drop2'));
     if (padSections && this.track.pad && sec.index % 2 === 0) {
       const chordIdx = Math.floor(sec.index / 2) % this.track.pad.chords.length;
       const chord = this.track.pad.chords[chordIdx];
-      const notes = chord.map((d) => degreeToMidi(this.track, d, 1));
+      // The pad follows the phrase transposition like every other pitched
+      // layer; before this it was a static pedal against a moving harmony.
+      const notes = chord.map((d) => degreeToMidi(this.track, d + this._barShift, 1));
       this.pad(t, notes, Math.min(2, sec.bars) * barDur, {
         ...this.track.pad,
         gain: (this.track.pad.gain || 0.12) * 1.35,
@@ -455,6 +704,16 @@ export class RaveAudio {
     if (sec.name === 'break') {
       this.subDrone(t, sec.bars * barDur * 0.98);
     }
+  }
+
+  /** Re-copy the current track's acid line, discarding mutations. */
+  _resetAcid() {
+    const tr = this.track || TRACKS[this.trackIndex] || TRACKS[0];
+    this._lastAcidNote = null;
+    this.acidNotes = tr.acid ? [...tr.acid.notes] : null;
+    this.acidAcc = tr.acid
+      ? (tr.acid.acc || '.'.repeat(16)).split('').slice(0, 16)
+      : null;
   }
 
   mutateAcid() {
@@ -484,11 +743,42 @@ export class RaveAudio {
     if (this.grid.length > 96) this.grid.splice(0, this.grid.length - 96);
   }
 
+  /**
+   * Seeded micro-timing for hats and percussion: 2-4 ms with a random sign,
+   * scaled by the track's `human` groove factor. The kick never calls this, so
+   * it remains the grid anchor.
+   */
+  _micro() {
+    const ms = (2 + this.nextRand() * 2) * this._groove.human;
+    return ((this.nextRand() < 0.5 ? -1 : 1) * ms) / 1000;
+  }
+
   scheduleStep(step, t) {
     const tr = this.track;
     const sec = this.curSection || { name: 'intro', last: false, index: 0 };
-    const layers = LAYERS[sec.name] || LAYERS.intro;
+    // Pre-drop gap: the last 1/8 of a build writes nothing at all. The gates in
+    // barBoundary close both buses, and skipping here keeps the snare roll,
+    // toms and any step-15 kick out of the hole as well.
+    if (sec.name === 'build' && sec.last && step >= 14) return;
+    // Per-track release window (see barBoundary): drums only, no bass, acid,
+    // stab, lead or perc. The section stays `drop`.
+    const rel = tr.release || [4, 5];
+    const release = sec.name === 'drop' && sec.index >= rel[0] && sec.index <= rel[1];
+    const layers = release ? RELEASE_LAYERS : (LAYERS[sec.name] || LAYERS.intro);
+    // `leadIn`/`hookIn` let a track place its melodic signature in the first
+    // drop; `brk.lead:false` removes the lead from the break only.
+    const leadOn = (layers.includes('lead')
+      || (sec.name === 'drop' && tr.leadIn && !release))
+      && !(sec.name === 'break' && tr.brk && tr.brk.lead === false);
+    const hookOn = layers.includes('hook')
+      || (sec.name === 'drop' && tr.hookIn && !release);
+    // drop2 uses the second hook when authored; every other section uses the
+    // primary hook.
+    const hookData = sec.name === 'drop2' ? (tr.hookB || tr.hook) : tr.hook;
     const stepDur = this.stepDur;
+    // The second drop lifts lead and hook by a per-track amount (default two
+    // scale degrees); the first drop has no lift.
+    const lift = sec.name === 'drop2' ? (tr.lift ?? SECOND_DROP_LIFT) : 0;
     const swing = tr.swing && step % 2 ? stepDur * tr.swing : 0;
     const ts = t + swing;
     const r = this.nextRand();
@@ -511,17 +801,35 @@ export class RaveAudio {
 
     if (layers.includes('hat') && hitAt(tr.hat, step)) {
       const acc = hitAt(tr.hat, step) === 2;
-      this.hat(ts, { gain: acc ? 0.16 : 0.1 + r * 0.025, open: false, pan: rnd(-0.4, 0.4) });
+      this.hat(ts + this._micro(), { gain: acc ? 0.16 : 0.1 + r * 0.025, open: false, pan: rnd(-0.4, 0.4) });
     }
     if (layers.includes('openhat') && tr.openhat && hitAt(tr.openhat, step)) {
-      this.hat(ts, { gain: 0.13, open: true, pan: rnd(-0.2, 0.2) });
+      this.hat(ts + this._micro(), { gain: 0.13, open: true, pan: rnd(-0.2, 0.2) });
     }
-    if (r < 0.06 && layers.includes('hat')) {
-      this.hat(ts + stepDur * 0.5, { gain: 0.035, open: false, pan: rnd(-0.6, 0.6) });
+    // Ghost hat reuses the per-step `r` draw, so the seeded sequence is the
+    // same as before; build and drop2 lift the track's own probability.
+    const hatGhost = this._groove.hatGhost
+      * (sec.name === 'build' ? 1.25 : sec.name === 'drop2' ? 1.1 : 1);
+    if (r < hatGhost && layers.includes('hat')) {
+      this.hat(ts + stepDur * 0.5 + this._micro(), { gain: 0.035, open: false, pan: rnd(-0.6, 0.6) });
+    }
+    // Ride909: a quiet offbeat quarter in the drops only. 808 banks keep
+    // groove.ride at 0, and there is deliberately no synth fallback.
+    if (
+      this.samples.ready &&
+      this._groove.ride > 0 &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      !release &&
+      step % 4 === 2 &&
+      this.nextRand() < this._groove.ride
+    ) {
+      this.sampleHit('ride909', t, {
+        gain: 0.045, pan: 0.25, rev: 0.12, hp: 3000, maxDur: 0.3,
+      });
     }
     if (tr.rollingToms && layers.includes('perc') && step % 2 === 0 && this.samples.ready) {
       const key = step % 4 === 0 ? 'tom-low909' : 'tom-mid909';
-      this.sampleHit(key, t + stepDur * 0.5, {
+      this.sampleHit(key, t + stepDur * 0.5 + this._micro(), {
         gain: 0.1,
         rate: step % 8 === 0 ? 0.93 : 1.07,
         pan: 0.12,
@@ -533,14 +841,14 @@ export class RaveAudio {
     }
     if (sec.name === 'break' && this.samples.ready) {
       if (step % 8 === 4) {
-        this.sampleHit('rim909', t, { gain: 0.09, pan: 0.15, rev: 0.35, maxDur: 0.3 });
+        this.sampleHit('rim909', t + this._micro(), { gain: 0.09, pan: 0.15, rev: 0.35, maxDur: 0.3 });
       }
       if (step % 2 === 1) {
-        this.sampleHit('shaker', ts, { gain: 0.032, rate: 0.95 + r * 0.1, pan: rnd(-0.4, 0.4), hp: 2400 });
+        this.sampleHit('shaker', ts + this._micro(), { gain: 0.032, rate: 0.95 + r * 0.1, pan: rnd(-0.4, 0.4), hp: 2400 });
       }
     }
     if (tr.shaker && layers.includes('hat') && step % 2 === 1 && this.samples.ready) {
-      this.sampleHit('shaker', ts, {
+      this.sampleHit('shaker', ts + this._micro(), {
         gain: 0.055, rate: 0.95 + r * 0.1, pan: rnd(-0.5, 0.5), hp: 2400, rev: 0.04,
       });
     }
@@ -548,15 +856,45 @@ export class RaveAudio {
     if (layers.includes('clap') && hitAt(tr.clap, step)) {
       this.clap(t, hitAt(tr.clap, step) === 2 ? 0.5 : 0.34);
     }
-    if (tr.snare && hitAt(tr.snare, step)) {
+    // Seeded ghost claps on the offbeat eighths: a hand, not a machine. The
+    // probability and timing come from the same RNG `setSeed` replays.
+    if (
+      !release &&
+      layers.includes('clap') &&
+      tr.clap &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      (step === 2 || step === 6 || step === 10 || step === 14) &&
+      hitAt(tr.clap, step) === 0 &&
+      this.nextRand() < this._groove.clapGhost * (sec.name === 'drop2' ? 1.1 : 1)
+    ) {
+      this.clap(t + stepDur * 0.5 + this._micro(), 0.06 + this.nextRand() * 0.03);
+    }
+    if (tr.snare && hitAt(tr.snare, step) && !release) {
       this.snare(t, 0.2);
     }
     if (layers.includes('perc') && tr.perc && hitAt(tr.perc, step)) {
-      this.perc(ts, { type: tr.percType, gain: 0.13 + r * 0.05, pan: rnd(-0.55, 0.55) });
+      this.perc(ts + this._micro(), { type: tr.percType, gain: 0.13 + r * 0.05, pan: rnd(-0.55, 0.55) });
+    }
+    // Extra ghost perc: an off-16th in the drops, never over an authored perc
+    // step and never in the release window. The guard runs first, so a track
+    // with percGhost 0 draws no extra RNG and keeps the old sequence.
+    if (
+      this._groove.percGhost > 0 &&
+      !release &&
+      (sec.name === 'drop' || sec.name === 'drop2') &&
+      layers.includes('perc') &&
+      hitAt(tr.perc, step) === 0 &&
+      this.nextRand() < this._groove.percGhost
+    ) {
+      this.perc(t + stepDur * 0.5 + this._micro(), {
+        type: tr.percType,
+        gain: 0.04 + this.nextRand() * 0.02,
+        pan: rnd(-0.5, 0.5),
+      });
     }
 
     if (layers.includes('bass') && tr.bass.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.bass.notes[step], 0);
+      const midi = degreeToMidi(tr, tr.bass.notes[step] + this._barShift, 0);
       this.bassNote(t, midi, {
         ...tr.bass,
         gain: tr.bass.gain * (0.9 + r * 0.2),
@@ -566,7 +904,7 @@ export class RaveAudio {
 
     const acidNotes = this.acidNotes || (tr.acid ? tr.acid.notes : null);
     if (layers.includes('acid') && tr.acid && acidNotes && acidNotes[step] !== -99) {
-      const midi = degreeToMidi(tr, acidNotes[step], 1);
+      const midi = degreeToMidi(tr, acidNotes[step] + this._barShift, 1);
       this.acidNote(t, midi, {
         ...tr.acid,
         accent: this.acidAcc ? this.acidAcc[step] === 'X' : false,
@@ -579,33 +917,77 @@ export class RaveAudio {
     if (layers.includes('stab') && tr.stab && tr.stab.steps.includes(step)) {
       const chord = tr.stab.chords[this._stabIdx % tr.stab.chords.length];
       this._stabIdx++;
-      const notes = chord.map((d) => degreeToMidi(tr, d, 1));
+      const notes = chord.map((d) => degreeToMidi(tr, d + this._barShift, 1));
       this.stab(t, notes, tr.stab);
     }
     if (step === 0) this._stabIdx = this.curBar % (tr.stab ? tr.stab.chords.length : 1);
 
-    if (layers.includes('lead') && tr.lead && tr.lead.notes[step] !== -99) {
-      const midi = degreeToMidi(tr, tr.lead.notes[step], 1);
+    if (leadOn && tr.lead && tr.lead.notes[step] !== -99) {
+      const midi = degreeToMidi(
+        tr,
+        tr.lead.notes[step] + this._barShift + lift,
+        tr.lead.octave ?? 1,
+      );
       this.lead(t, midi, tr.lead);
     }
 
-    if (
-      sec.last &&
-      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
-      step >= 8 &&
-      step % 2 === 0
-    ) {
-      this.snare(t, 0.1 + (step - 8) * 0.018);
-      if (step >= 12 && tr.percType === 'metal') this.perc(t, { type: 'metal', gain: 0.08, pan: 0.2 });
+    // Per-step gate: '.' and ' ' mute the step. A 16-char gate repeats every
+    // bar; a 32-char gate runs over two bars. No gate = current behavior.
+    const gate = hookData ? hookData.gate : undefined;
+    let gateOpen = true;
+    if (typeof gate === 'string' && gate.length) {
+      const gi = gate.length >= 32
+        ? ((this.curBar % 2) * 16 + step) % gate.length
+        : step % gate.length;
+      gateOpen = gate[gi] !== '.' && gate[gi] !== ' ';
     }
-    if (
-      sec.last &&
-      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2') &&
-      (step === 12 || step === 14)
-    ) {
-      this.tom(t, step === 12 ? 'tom-mid909' : 'tom-hi909', 0.2, rnd(-0.3, 0.3));
+
+    if (gateOpen && hookOn && hookData && Array.isArray(hookData.notes) && hookData.notes[step] !== -99) {
+      const midi = degreeToMidi(
+        tr,
+        hookData.notes[step] + this._barShift + lift,
+        hookData.octave ?? 1,
+      );
+      this.hook(t, midi, hookData);
     }
-    if (sec.last && (sec.name === 'drop' || sec.name === 'drop2') && step === 15) {
+
+    if (layers.includes('chop') && tr.chop && tr.chop.notes[step] !== -99) {
+      const midi = degreeToMidi(tr, tr.chop.notes[step] + this._barShift, 1);
+      this.chop(t, midi, tr.chop);
+    }
+    if (layers.includes('arp') && tr.arp && tr.arp.notes[step] !== -99) {
+      const midi = degreeToMidi(tr, tr.arp.notes[step] + this._barShift, 2);
+      this.arp(t, midi, tr.arp);
+    }
+
+    const fill = sec.last &&
+      !release &&
+      (sec.name === 'build' || sec.name === 'drop' || sec.name === 'drop2');
+    if (fill) {
+      const v = this._fillVariant < 0 ? 0 : this._fillVariant;
+      const snareSteps = [
+        [8, 10, 12, 14],
+        [9, 11, 13, 15],
+        [8, 10, 14],
+        [12, 14, 15],
+      ][v];
+      if (snareSteps.includes(step)) {
+        this.snare(t + this._micro(), 0.1 + (step - 8) * 0.018);
+        if ((step >= 12 || v === 3) && tr.percType === 'metal') {
+          this.perc(ts + this._micro(), { type: 'metal', gain: 0.08, pan: 0.2 });
+        }
+      }
+      const tomSteps = [
+        { 12: 'tom-mid909', 14: 'tom-hi909' },
+        { 11: 'tom-hi909', 13: 'tom-mid909' },
+        { 10: 'tom-mid909', 13: 'tom-hi909' },
+        { 12: 'tom-hi909', 15: 'tom-mid909' },
+      ][v];
+      if (tomSteps[step]) {
+        this.tom(t + this._micro(), tomSteps[step], 0.2, rnd(-0.3, 0.3));
+      }
+    }
+    if (sec.last && !release && (sec.name === 'drop' || sec.name === 'drop2') && step === 15) {
       this.tom(t, 'tom-low909', 0.22, rnd(-0.15, 0.15));
     }
   }
@@ -652,16 +1034,20 @@ export class RaveAudio {
 
   _send(node, rev = 0, del = 0) {
     const created = [];
+    const space = this._groove.space;
+    // Per-track send multipliers after the groove space scalar; default 1.
+    const revMul = this.track?.fx?.rev ?? 1;
+    const delMul = this.track?.fx?.del ?? 1;
     if (rev > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = rev;
+      g.gain.value = rev * space * revMul;
       node.connect(g);
       g.connect(this.revSend);
       created.push(g);
     }
     if (del > 0) {
       const g = this.ctx.createGain();
-      g.gain.value = del;
+      g.gain.value = del * space * delMul;
       node.connect(g);
       g.connect(this.delaySend);
       created.push(g);
@@ -735,61 +1121,143 @@ export class RaveAudio {
   }
 
   kick(t, o = {}) {
-    const { pitch = 47, decay = 0.42, drive = 3, gain = 0.92 } = o;
+    const {
+      pitch = 47, decay = 0.42, drive = 3, gain = 0.92, tail = 0, tailGain = 0.10,
+    } = o;
+    const bodyDecay = Math.min(decay, KICK_DECAY_MAX);
+    const envPeak = gain * KICK_BODY;
+
+    // Sub layer: the bank kick tuned to the track fundamental. Low-passed to
+    // the sub band so the 909 attack (the old 300-800 Hz thump) is gone, and
+    // capped in real time because a playbackRate below 1 stretches the slice.
     if (this.samples.ready) {
       const key = this.track && this.track.kit === '808' ? 'kick808' : 'kick909';
-      this.sampleHit(key, t, { gain: gain * 0.5, lp: 2800, bus: 'kick', maxDur: 0.4 });
+      const hit = this.samples.hit(key);
+      const baseHz = (hit && hit.baseHz) || KICK_BASE_HZ[key];
+      const rate = pitch / baseHz;
+      this.sampleHit(key, t, {
+        gain: KICK_SUB_GAIN,
+        rate,
+        lp: KICK_SUB_LP,
+        bus: 'kick',
+        maxDur: KICK_SUB_MAX * Math.min(1, rate),
+      });
     }
+
     const g = this.ctx.createGain();
-    this._env(g, t, gain, 0.004, decay);
+    this._env(g, t, envPeak, 0.004, bodyDecay);
 
     const o1 = this.ctx.createOscillator();
     o1.type = 'sine';
-    o1.frequency.setValueAtTime(pitch * 4.6, t);
-    o1.frequency.exponentialRampToValueAtTime(pitch, t + 0.055);
-    o1.frequency.exponentialRampToValueAtTime(pitch * 0.86, t + decay * 0.9);
+    o1.frequency.setValueAtTime(pitch * KICK_SWEEP_RATIO, t);
+    o1.frequency.exponentialRampToValueAtTime(pitch, t + KICK_SWEEP_TIME);
+    o1.frequency.exponentialRampToValueAtTime(pitch * KICK_TAIL_RATIO, t + bodyDecay * 0.9);
     o1.connect(g);
 
+    // 2nd harmonic, fixed: the sweeping 2.1x->0.5x triangle was the dull band.
     const o2 = this.ctx.createOscillator();
     o2.type = 'triangle';
-    o2.frequency.setValueAtTime(pitch * 2.1, t);
-    o2.frequency.exponentialRampToValueAtTime(pitch * 0.5, t + decay * 0.7);
+    o2.frequency.setValueAtTime(pitch * 2, t);
+    const hp2 = this.ctx.createBiquadFilter();
+    hp2.type = 'highpass';
+    hp2.frequency.value = 120;
     const g2 = this.ctx.createGain();
-    g2.gain.value = 0.32;
+    g2.gain.value = KICK_TRI;
     o2.connect(g2);
-    g2.connect(g);
+    g2.connect(hp2);
+    hp2.connect(g);
 
-    const shaper = this._dist(drive);
+    // Track drive is authored 2..9; map it into a bounded 1.8..4 so the body
+    // keeps per-track character without the old hard-clip fizz.
+    const shaper = this._dist(Math.min(4, 1.2 + drive * 0.32));
     g.connect(shaper);
     shaper.connect(this.kickBus);
 
     o1.start(t); o2.start(t);
-    o1.stop(t + decay + 0.05); o2.stop(t + decay + 0.05);
-    o1.onended = () => { g.disconnect(); shaper.disconnect(); g2.disconnect(); };
+    o1.stop(t + bodyDecay + 0.05); o2.stop(t + bodyDecay + 0.05);
+    o1.onended = () => { g.disconnect(); shaper.disconnect(); g2.disconnect(); hp2.disconnect(); };
 
-    // transient click so the kick cuts through phone speakers too
-    const click = this._noise(t, 0.012, 0.16 * (0.5 + drive * 0.12));
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 2600;
-    click.out.connect(hp);
-    hp.connect(this.kickBus);
-    click.src.onended = () => { click.out.disconnect(); hp.disconnect(); };
+    // Additive tail: a low sine starts halfway through the body and decays over
+    // `tail`. Default 0 leaves the A1 click/body untouched; the ranges are
+    // clamped so bad track data cannot produce a runaway sub note.
+    const tailSec = clamp(Number.isFinite(tail) ? tail : 0, 0, 0.4);
+    const tailAmp = clamp(Number.isFinite(tailGain) ? tailGain : 0.10, 0, 0.16);
+    if (tailSec > 0) {
+      const tt = t + bodyDecay * 0.5;
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, tt);
+      tg.gain.linearRampToValueAtTime(tailAmp, tt + 0.008);
+      // Keep the decay event after the 8 ms attack even for a very short tail.
+      tg.gain.exponentialRampToValueAtTime(0.0001, tt + Math.max(tailSec, 0.009));
+      const tlp = this.ctx.createBiquadFilter();
+      tlp.type = 'lowpass';
+      tlp.frequency.value = 180;
+      const to = this.ctx.createOscillator();
+      to.type = 'sine';
+      to.frequency.setValueAtTime(pitch * 0.5, tt);
+      to.connect(tlp);
+      tlp.connect(tg);
+      tg.connect(this.kickBus);
+      to.start(tt);
+      to.stop(tt + tailSec + 0.05);
+      to.onended = () => { tg.disconnect(); tlp.disconnect(); to.disconnect(); };
+    }
+
+    // Beater: two decaying sines inside 2-6 kHz instead of a noise burst.
+    // A band-limited tick cannot smear into the 300-800 Hz thump that made the
+    // old click read as a dull smack. The 0.3 ms attack plus the 6.5 kHz LP
+    // keep everything above ~7 kHz at <= -35 dB (no hard edge splatter), and
+    // 5 ms of decay puts the sidebands under 5 kHz.
+    const clickPeak = envPeak * KICK_CLICK;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t);
+    cg.gain.linearRampToValueAtTime(clickPeak, t + KICK_CLICK_ATTACK);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + KICK_CLICK_TIME);
+    const clp = this.ctx.createBiquadFilter();
+    clp.type = 'lowpass';
+    clp.frequency.value = 6500;
+    clp.Q.value = 0.7;
+    const c1 = this.ctx.createOscillator();
+    c1.type = 'sine';
+    c1.frequency.setValueAtTime(3100, t);
+    const c2 = this.ctx.createOscillator();
+    c2.type = 'sine';
+    c2.frequency.setValueAtTime(4700, t);
+    const c1g = this.ctx.createGain();
+    const c2g = this.ctx.createGain();
+    c1g.gain.value = 0.5;
+    c2g.gain.value = 0.5;
+    c1.connect(c1g); c1g.connect(cg);
+    c2.connect(c2g); c2g.connect(cg);
+    cg.connect(clp);
+    clp.connect(this.kickBus);
+    c1.start(t); c2.start(t);
+    c1.stop(t + KICK_CLICK_TIME + 0.01); c2.stop(t + KICK_CLICK_TIME + 0.01);
+    c1.onended = () => { cg.disconnect(); clp.disconnect(); c1g.disconnect(); c2g.disconnect(); };
   }
 
   duckNow(t) {
     const g = this.duck.gain;
     g.cancelScheduledValues(t);
     g.setValueAtTime(1, t);
-    g.linearRampToValueAtTime(0.3, t + 0.012);
-    g.setTargetAtTime(1, t + 0.04, 0.1);
+    g.linearRampToValueAtTime(0.58, t + 0.008);
+    g.setTargetAtTime(1, t + 0.03, 0.08);
+    // Sidechain low-shelf: 110 Hz dips for the kick and is back within ~0.1 s.
+    const s = this.duckShelf.gain;
+    s.cancelScheduledValues(t);
+    s.setValueAtTime(0, t);
+    s.linearRampToValueAtTime(-5, t + 0.012);
+    s.setTargetAtTime(0, t + 0.02, 0.03);
   }
 
   hat(t, { gain = 0.1, open = false, pan = 0 } = {}) {
-    const kit = this.track && this.track.kit === '808' ? '808' : '909';
+    const tr = this.track || {};
+    const kit = tr.kit === '808' ? '808' : '909';
     if (this.samples.ready) {
       if (!open) this.chokeOpenHat(t);
-      const voice = this.sampleHit(open ? `open${kit}` : `hat${kit}`, t, {
+      // Per-track drum voice override; defaults keep the kit sample.
+      const key = open ? (tr.openhatSample || `open${kit}`) : (tr.hatSample || `hat${kit}`);
+      const voice = this.sampleHit(key, t, {
         gain: gain * (open ? 1.3 : 1.05),
         rate: 0.94 + Math.random() * 0.12,
         pan,
@@ -818,13 +1286,19 @@ export class RaveAudio {
   }
 
   clap(t, gain = 0.4) {
-    const kit = this.track && this.track.kit === '808' ? '808' : '909';
+    const tr = this.track || {};
+    const kit = tr.kit === '808' ? '808' : '909';
+    // Round-robin by bar: deterministic gain/rate so repeats breathe without
+    // the old identical-machine-gun clap.
+    const rr = this.curBar % 4;
+    const rate = 0.97 + rr * 0.02;
+    const vel = 0.93 + rr * 0.03;
     if (this.samples.ready) {
-      this.sampleHit(`clap${kit}`, t, {
-        gain: gain * 0.98, rev: 0.5, del: 0.1, hp: 280, maxDur: 0.35,
+      this.sampleHit(tr.clapSample || `clap${kit}`, t, {
+        gain: gain * 0.98 * vel, rate, rev: 0.5, del: 0.1, hp: 280, maxDur: 0.35,
       });
     }
-    const tapGain = this.samples.ready ? gain * 0.38 : gain;
+    const tapGain = this.samples.ready ? gain * 0.38 * vel : gain;
     for (let i = 0; i < 3; i++) {
       const tt = t + i * 0.011 + Math.random() * 0.002;
       const { src, out } = this._noise(tt, i === 2 ? 0.16 : 0.02, tapGain * (i === 2 ? 0.75 : 0.6));
@@ -912,8 +1386,12 @@ export class RaveAudio {
 
   tom(t, key = 'tom-mid909', gain = 0.25, pan = 0) {
     if (this.samples.ready) {
+      // Round-robin by bar, deterministic: the old 0.88..1.10 random rate made
+      // fills sound wobbly rather than varied.
+      const rr = this.curBar % 3;
+      const rate = 0.92 + rr * 0.045;
       this.sampleHit(key, t, {
-        gain, rate: 0.88 + Math.random() * 0.22, pan, rev: 0.16, hp: 120, maxDur: 0.6,
+        gain: gain * (0.94 + rr * 0.03), rate, pan, rev: 0.16, hp: 120, maxDur: 0.6,
       });
       return;
     }
@@ -923,8 +1401,10 @@ export class RaveAudio {
   bassNote(t, midi, o) {
     const { dur = 0.12, cut = 500, res = 5, drive = 1.6, gain = 0.22, style = 'roll' } = o;
     const f = midiToFreq(midi);
+    // Funk stabs are short: the pluck leaves a gap instead of a sustained roll.
+    const noteDur = style === 'funk' ? dur * 0.55 : dur;
     const osc = this.ctx.createOscillator();
-    osc.type = style === 'sub' ? 'sine' : 'sawtooth';
+    osc.type = style === 'sub' ? 'sine' : (o.wave || 'sawtooth');
     osc.frequency.setValueAtTime(f, t);
     if (style === 'reverse') osc.frequency.setValueAtTime(f * 1.01, t);
 
@@ -937,13 +1417,34 @@ export class RaveAudio {
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.Q.value = res;
-    const c0 = style === 'reverse' ? cut * 0.35 : cut * 0.75;
-    lp.frequency.setValueAtTime(c0, t);
-    lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + 0.035);
-    lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.06, dur));
+    if (style === 'funk') {
+      // Fast bite then settle: the envelope opens hard for 18 ms.
+      lp.frequency.setValueAtTime(cut * 1.1, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.3, t + 0.018);
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.04, noteDur));
+    } else if (style === 'reverse') {
+      // The filter opens across the swell, so the note brightens as it
+      // approaches the peak instead of attacking with the low-pass closed.
+      lp.frequency.setValueAtTime(cut * 0.3, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + Math.min(dur * 0.75, dur));
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + dur);
+    } else {
+      lp.frequency.setValueAtTime(cut * 0.75, t);
+      lp.frequency.exponentialRampToValueAtTime(cut * 2.1, t + 0.035);
+      lp.frequency.exponentialRampToValueAtTime(cut * 0.7, t + Math.max(0.06, dur));
+    }
 
     const g = this.ctx.createGain();
-    this._env(g, t, gain, 0.004, dur, 0.05);
+    if (style === 'reverse') {
+      // A real reverse swell: silence into the peak over 72 % of the note,
+      // then straight back down. The old envelope attacked like every roll.
+      const swell = Math.max(0.02, dur * 0.72);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + swell);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    } else {
+      this._env(g, t, gain, 0.004, noteDur, 0.05);
+    }
 
     const shaper = this._dist(drive);
     osc.connect(lp);
@@ -951,17 +1452,20 @@ export class RaveAudio {
     lp.connect(g); g.connect(shaper); shaper.connect(this.musicBus);
     const sends = this._send(shaper, 0.05, 0.04);
 
-    // transient click keeps the note readable on small speakers
-    const click = this._noise(t, 0.012, 0.03);
-    const clickHp = this.ctx.createBiquadFilter();
-    clickHp.type = 'highpass';
-    clickHp.frequency.value = 1400;
-    click.out.connect(clickHp);
-    clickHp.connect(this.musicBus);
-    click.src.onended = () => { click.out.disconnect(); clickHp.disconnect(); };
+    // Transient click keeps the note readable on small speakers. A reverse
+    // note starts silent, so a click there would break the swell.
+    if (style !== 'reverse') {
+      const click = this._noise(t, 0.012, 0.03);
+      const clickHp = this.ctx.createBiquadFilter();
+      clickHp.type = 'highpass';
+      clickHp.frequency.value = 1400;
+      click.out.connect(clickHp);
+      clickHp.connect(this.musicBus);
+      click.src.onended = () => { click.out.disconnect(); clickHp.disconnect(); };
+    }
 
     osc.start(t); sub.start(t);
-    osc.stop(t + dur + 0.08); sub.stop(t + dur + 0.08);
+    osc.stop(t + noteDur + 0.08); sub.stop(t + noteDur + 0.08);
     osc.onended = () => {
       lp.disconnect(); g.disconnect(); shaper.disconnect(); subG.disconnect();
       sends.forEach((n) => n.disconnect());
@@ -972,7 +1476,7 @@ export class RaveAudio {
     const { dur = 0.1, cut = 1500, res = 15, gain = 0.14, accent = false, slideFrom = null } = o;
     const f = midiToFreq(midi);
     const o1 = this.ctx.createOscillator();
-    o1.type = 'sawtooth';
+    o1.type = o.wave || 'sawtooth';
     if (slideFrom) {
       o1.frequency.setValueAtTime(midiToFreq(slideFrom), t);
       o1.frequency.exponentialRampToValueAtTime(f, t + 0.055);
@@ -1001,7 +1505,9 @@ export class RaveAudio {
   }
 
   stab(t, midis, o) {
-    const { cut = 1600, gain = 0.14, dur = 0.19 } = o;
+    const {
+      cut = 1600, gain = 0.14, dur = 0.19, wave = 'sawtooth', detune = 9,
+    } = o;
     const g = this.ctx.createGain();
     this._env(g, t, gain, 0.004, dur, 0.05);
     const lp = this.ctx.createBiquadFilter();
@@ -1012,9 +1518,9 @@ export class RaveAudio {
     const shaper = this._dist(1.6);
     const oscs = [];
     for (const midi of midis) {
-      for (const det of [-9, 9]) {
+      for (const det of [-detune, detune]) {
         const osc = this.ctx.createOscillator();
-        osc.type = 'sawtooth';
+        osc.type = wave;
         osc.frequency.value = midiToFreq(midi);
         osc.detune.setValueAtTime(det + 150 + rnd(-2, 2), t);
         osc.detune.linearRampToValueAtTime(det, t + 0.035);
@@ -1042,7 +1548,7 @@ export class RaveAudio {
     lp.frequency.linearRampToValueAtTime(cut * 1.3, t + dur * 0.7);
     lp.Q.value = 0.8;
     const oscs = [];
-    const voices = supersaw ? 3 : 2;
+    const voices = Math.max(1, Math.min(7, o.voices ?? (supersaw ? 3 : 2)));
     for (const midi of midis) {
       for (let v = 0; v < voices; v++) {
         const osc = this.ctx.createOscillator();
@@ -1090,14 +1596,14 @@ export class RaveAudio {
     lp.frequency.exponentialRampToValueAtTime(tone * 0.45, t + dur);
     const shaper = this._dist(screech ? 3 : 1.2);
     const a = this.ctx.createOscillator();
-    a.type = 'sawtooth';
+    a.type = o.wave || 'sawtooth';
     a.frequency.setValueAtTime(f, t);
     const b = this.ctx.createOscillator();
     b.type = 'square';
     b.frequency.value = f;
-    b.detune.value = 9;
     const bg = this.ctx.createGain();
     bg.gain.value = 0.35;
+    b.detune.value = o.detune ?? 9;
     if (screech) {
       a.frequency.setValueAtTime(f * 1.25, t);
       a.frequency.exponentialRampToValueAtTime(f, t + 0.07);
@@ -1110,6 +1616,181 @@ export class RaveAudio {
     const sends = this._send(hp, 0.22, 0.38);
     a.start(t); b.start(t); a.stop(t + dur + 0.08); b.stop(t + dur + 0.08);
     a.onended = () => { lp.disconnect(); g.disconnect(); shaper.disconnect(); bg.disconnect(); hp.disconnect(); sends.forEach((n) => n.disconnect()); };
+  }
+
+  /**
+   * Hook voice: the second melodic signature. Three deliberately different
+   * timbres share one envelope path — `hoover` (detuned saws with a falling
+   * pitch and a peaking formant), `formant` (saw plus sub square through a
+   * narrow band-pass vowel) and `pluck` (short square/triangle transient).
+   * Gain is per track and always nonzero; it never reuses the lead voice.
+   */
+  hook(t, midi, o = {}) {
+    const {
+      voice = 'hoover', tone = 2200, gain = 0.08, formant = 900,
+      detune = 9, dur = 0.16,
+    } = o;
+    const f = midiToFreq(midi);
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, voice === 'pluck' ? 0.002 : 0.012, dur, 0.06);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = voice === 'pluck' ? 6 : 3.2;
+    lp.frequency.setValueAtTime(tone * (voice === 'pluck' ? 1.8 : 1.35), t);
+    lp.frequency.exponentialRampToValueAtTime(tone * (voice === 'pluck' ? 0.28 : 0.5), t + Math.max(0.06, dur));
+
+    const oscs = [];
+    const extras = [];
+    const add = (type, freq, cents = 0, level = 1) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = type;
+      if (voice === 'hoover') {
+        osc.frequency.setValueAtTime(freq * 1.16, t);
+        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.09);
+      } else {
+        osc.frequency.setValueAtTime(freq, t);
+      }
+      osc.detune.value = cents;
+      const vg = this.ctx.createGain();
+      vg.gain.value = level;
+      osc.connect(vg);
+      vg.connect(lp);
+      osc.start(t);
+      osc.stop(t + dur + 0.08);
+      oscs.push(osc);
+      extras.push(vg);
+    };
+
+    if (voice === 'pluck') {
+      add('square', f, 0, 0.45);
+      add('triangle', f * 2, -4, 0.25);
+    } else {
+      add('sawtooth', f, -detune, 0.5);
+      add('sawtooth', f, detune, 0.5);
+      if (voice === 'formant') add('square', f / 2, 0, 0.35);
+    }
+
+    const colour = this.ctx.createBiquadFilter();
+    if (voice === 'formant') {
+      colour.type = 'bandpass';
+      colour.frequency.value = formant;
+      colour.Q.value = 5;
+      // Keep a third of the dry low-passed saw so the vowel is a colour, not a
+      // thin whistle that disappears on small speakers.
+      const dry = this.ctx.createGain();
+      dry.gain.value = 0.32;
+      lp.connect(dry);
+      dry.connect(g);
+      extras.push(dry);
+    } else if (voice === 'hoover') {
+      colour.type = 'peaking';
+      colour.frequency.value = formant;
+      colour.Q.value = 2.5;
+      colour.gain.value = 6;
+    } else {
+      colour.type = 'highpass';
+      colour.frequency.value = 300;
+    }
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = voice === 'pluck' ? 380 : 160;
+    lp.connect(colour);
+    colour.connect(g);
+    g.connect(hp);
+    hp.connect(this.musicBus);
+    const sends = this._send(hp, voice === 'pluck' ? 0.18 : 0.38, voice === 'pluck' ? 0.3 : 0.22);
+    oscs[0].onended = () => {
+      lp.disconnect(); colour.disconnect(); g.disconnect(); hp.disconnect();
+      extras.forEach((n) => n.disconnect());
+      sends.forEach((n) => n.disconnect());
+    };
+  }
+
+  /**
+   * Chopped-vocal stab: one saw through two parallel band-pass "formants",
+   * then a low-pass tone control. Two formants are enough to read as a vowel
+   * without the cost of a full formant bank.
+   */
+  chop(t, midi, o = {}) {
+    const { formant = 900, tone = 2600, gain = 0.09, dur = 0.16 } = o;
+    const f = midiToFreq(midi);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f, t);
+
+    const bpA = this.ctx.createBiquadFilter();
+    bpA.type = 'bandpass';
+    bpA.frequency.value = formant;
+    bpA.Q.value = 6;
+    const bpB = this.ctx.createBiquadFilter();
+    bpB.type = 'bandpass';
+    bpB.frequency.value = formant * 2.4;
+    bpB.Q.value = 8;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = tone;
+
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, 0.003, dur, 0.05);
+
+    osc.connect(bpA); osc.connect(bpB);
+    bpA.connect(lp); bpB.connect(lp);
+    lp.connect(g);
+    // Keep a little unfiltered saw under the formants so the hit has body.
+    const dry = this.ctx.createGain();
+    dry.gain.value = 0.18;
+    osc.connect(dry); dry.connect(g);
+    g.connect(this.musicBus);
+    const sends = this._send(g, 0.3, 0.18);
+
+    osc.start(t); osc.stop(t + dur + 0.08);
+    osc.onended = () => {
+      bpA.disconnect(); bpB.disconnect(); lp.disconnect(); dry.disconnect();
+      g.disconnect();
+      sends.forEach((n) => n.disconnect());
+    };
+  }
+
+  /**
+   * 16th-note arpeggio pluck: saw plus a slightly detuned square through a
+   * resonant low-pass with a fast falling envelope. The delay send makes the
+   * repeats sit behind the pad instead of on top of it.
+   */
+  arp(t, midi, o = {}) {
+    const { cut = 2600, res = 9, gain = 0.06, dur = 0.08 } = o;
+    const f = midiToFreq(midi);
+    const saw = this.ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(f, t);
+    const square = this.ctx.createOscillator();
+    square.type = 'square';
+    square.frequency.setValueAtTime(f, t);
+    square.detune.value = 7;
+    const squareG = this.ctx.createGain();
+    squareG.gain.value = 0.3;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = res;
+    lp.frequency.setValueAtTime(cut * 1.7, t);
+    lp.frequency.exponentialRampToValueAtTime(cut * 0.5, t + Math.max(0.03, dur));
+
+    const g = this.ctx.createGain();
+    this._env(g, t, gain, 0.002, dur, 0.03);
+
+    saw.connect(lp); square.connect(squareG); squareG.connect(lp);
+    lp.connect(g); g.connect(this.musicBus);
+    const sends = this._send(g, 0.18, 0.28);
+
+    saw.start(t); square.start(t);
+    saw.stop(t + dur + 0.06); square.stop(t + dur + 0.06);
+    saw.onended = () => {
+      lp.disconnect(); g.disconnect(); squareG.disconnect();
+      sends.forEach((n) => n.disconnect());
+    };
   }
 
   riser(t, dur) {
@@ -1228,9 +1909,66 @@ export class RaveAudio {
     src.onended = () => { out.disconnect(); bp.disconnect(); sends.forEach((n) => n.disconnect()); };
   }
 
-  transitionSfx(t) {
-    this.impact(t);
-    this.downlifter(t, 0.9);
+  // =====================================================================
+  // DJ transition
+  // =====================================================================
+
+  /**
+   * Last outro bar of the outgoing track: open the arrangement filter and throw
+   * the bus into the delay/reverb returns. Called by barBoundary, because the
+   * tail has to play one bar before the switch; applyTrack() owns the rest.
+   */
+  armOutroTail(t, barDur) {
+    if (!this.sectionFilter) return;
+    this._openFilter(t, Math.min(0.5, barDur * 0.5));
+    this._tailThrow(t, Math.min(0.9, barDur * 0.6));
+    this._outroTailAt = t + barDur;
+  }
+
+  /** Ramp the arrangement low-pass wide open so the outgoing tail is audible. */
+  _openFilter(t, time) {
+    if (!this.sectionFilter) return;
+    const sf = this.sectionFilter.frequency;
+    sf.cancelScheduledValues(t);
+    sf.setValueAtTime(4500, t);
+    sf.exponentialRampToValueAtTime(18000, t + time);
+  }
+
+  /**
+   * Filtered noise thrown hard into the delay and reverb returns: the audible
+   * half of a hand-off. Direct level is tiny; the returns carry the tail across
+   * the bar line so the cut is never abrupt.
+   */
+  _tailThrow(t, dur) {
+    if (!this.musicBus) return;
+    const { src, out } = this._noise(t, dur, 0.001);
+    out.gain.cancelScheduledValues(t);
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(0.075, t + dur * 0.75);
+    out.gain.linearRampToValueAtTime(0.0001, t + dur);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(6500, t);
+    bp.frequency.exponentialRampToValueAtTime(700, t + dur);
+    bp.Q.value = 0.9;
+    out.connect(bp); bp.connect(this.musicBus);
+    const sends = this._send(bp, 0.9, 0.7);
+    src.onended = () => { out.disconnect(); bp.disconnect(); sends.forEach((n) => n.disconnect()); };
+  }
+
+  /** New intro's first bar: the impact (and crash) that lands after the tail. */
+  _landIntro(t) {
+    if (this.track.fx.impact) this.impact(t);
+    if (this.track.fx.crash) this.crash(t);
+  }
+
+  /** Force the arrangement/kick gates open after a restart or immediate jump. */
+  _resetGates(t) {
+    for (const gate of [this.musicGate, this.kickGate, this.gapGate]) {
+      if (!gate) continue;
+      gate.gain.cancelScheduledValues(t);
+      gate.gain.setValueAtTime(1, t);
+    }
   }
 
   // =====================================================================
@@ -1292,9 +2030,45 @@ export class RaveAudio {
     return this._freqBuf;
   }
 
+  /** True when `indices` is a permutation of every TRACKS index. */
+  _validOrder(indices) {
+    if (!Array.isArray(indices) || indices.length !== TRACKS.length) return false;
+    const seen = new Set();
+    for (const index of indices) {
+      if (!Number.isInteger(index) || index < 0 || index >= TRACKS.length || seen.has(index)) {
+        return false;
+      }
+      seen.add(index);
+    }
+    return true;
+  }
+
+  /** Keep the internal order cursor on the current or queued track. */
+  _syncOrderPos(index = this.pendingIndex != null ? this.pendingIndex : this.trackIndex) {
+    this.orderPos = this.order ? this.order.indexOf(index) : -1;
+    return this.orderPos;
+  }
+
+  /**
+   * Step through the running order, wrapping at both ends. Without an order
+   * this is the old sequential walk. The base is the queued track when one is
+   * pending, so repeated next()/prev() presses move the queue forward.
+   */
+  _walk(dir) {
+    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
+    if (this.order) {
+      let pos = this.order.indexOf(base);
+      if (pos < 0) pos = dir > 0 ? -1 : 0;
+      return this.order[(pos + dir + this.order.length) % this.order.length];
+    }
+    return (base + dir + TRACKS.length) % TRACKS.length;
+  }
+
   select(index, immediate = false) {
     if (!this.ready) return;
+    if (!Number.isInteger(index) || index < 0 || index >= TRACKS.length) return;
     if (!this.playing) immediate = true;
+    if (this.order) this.orderPos = this.order.indexOf(index);
     if (immediate) {
       this.applyTrack(index);
       this.trackBar = 0;
@@ -1302,19 +2076,59 @@ export class RaveAudio {
       this.nextTime = this.ctx.currentTime + 0.06;
       this.step = Math.ceil(this.step / 16) * 16;
       this.grid.length = 0;
+      this._resetGates(this.ctx.currentTime);
     } else {
       this.pendingIndex = index;
     }
   }
 
   next() {
-    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
-    this.select((base + 1) % TRACKS.length);
+    this.select(this._walk(1));
   }
 
   prev() {
-    const base = this.pendingIndex != null ? this.pendingIndex : this.trackIndex;
-    this.select((base - 1 + TRACKS.length) % TRACKS.length);
+    this.select(this._walk(-1));
+  }
+
+  /**
+   * Reseed the musical RNG and restart the acid line from the track's authored
+   * notes/accents. Returns the stored seed.
+   */
+  setSeed(seed) {
+    const n = Number(seed);
+    this.seed = Number.isFinite(n) ? (n >>> 0) : 0;
+    // xorshift cannot leave zero; 0 is still what getSeed reports.
+    this._rng = this.seed || 0x9e3779b9;
+    this._resetAcid();
+    return this.seed;
+  }
+
+  getSeed() {
+    return this.seed;
+  }
+
+  /**
+   * Install the running order as TRACKS indices. Invalid input returns false
+   * and leaves the previous order untouched.
+   */
+  setOrder(indices) {
+    if (!this._validOrder(indices)) return false;
+    this.order = indices.slice();
+    this._syncOrderPos();
+    return true;
+  }
+
+  getOrder() {
+    return this.order ? this.order.slice() : null;
+  }
+
+  /** Serializable seed/order/cursor state for share links and tests. */
+  getSetState() {
+    return {
+      seed: this.seed,
+      order: this.order ? this.order.slice() : null,
+      trackIndex: this.trackIndex,
+    };
   }
 
   async toggle() {
@@ -1329,6 +2143,7 @@ export class RaveAudio {
       // The scheduler may have queued seconds ahead before suspending.
       // Restart the queue from now so resuming is instant.
       this.nextTime = this.ctx.currentTime + 0.06;
+      this._resetGates(this.ctx.currentTime);
       this.fadeTo(1, 0.2);
       this.tick();
     }
@@ -1338,6 +2153,38 @@ export class RaveAudio {
   setVolume(v) {
     this.volume = clamp(v, 0, 1);
     if (this.master) this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+  }
+
+  /**
+   * Solo the kick bus for an owner A/B. Everything outside the kick is ramped
+   * down (music bus and its returns, room-tone bed) and the exact gains that
+   * were live before the solo are restored on release. Idempotent.
+   * @param {boolean} on
+   * @returns {boolean} the solo state after the call
+   */
+  setSoloKick(on) {
+    if (!this.ready) return this._soloKick;
+    const solo = !!on;
+    if (solo === this._soloKick) return this._soloKick;
+    const now = this.ctx.currentTime;
+    if (solo) {
+      this._soloPrev = {
+        bed: this.bedSolo.gain.value,
+        music: this.musicBus.gain.value,
+        rev: this.revReturn.gain.value,
+        delay: this.delayGain.gain.value,
+      };
+    }
+    const to = solo
+      ? { bed: 0.0001, music: 0.0001, rev: 0.0001, delay: 0.0001 }
+      : this._soloPrev;
+    if (!to) return this._soloKick;
+    this.bedSolo.gain.setTargetAtTime(to.bed, now, 0.02);
+    this.musicBus.gain.setTargetAtTime(to.music, now, 0.02);
+    this.revReturn.gain.setTargetAtTime(to.rev, now, 0.02);
+    this.delayGain.gain.setTargetAtTime(to.delay, now, 0.02);
+    this._soloKick = solo;
+    return this._soloKick;
   }
 
   /**
@@ -1365,6 +2212,15 @@ export class RaveAudio {
     if (has('dark')) { cutoff = Math.min(cutoff, 900); shelf = -4; q = 2; }
     if (has('glitch')) { glitch = true; delay = Math.max(delay, 0.5); chorus = Math.max(chorus, 0.18); }
     if (has('energy')) { shelf = 3.5; delay = Math.max(delay, 0.4); }
+    // The four bar-expansion shots. Cutoff/Q/chorus/delay follow the old
+    // min/max rules; shelf is additive because it is bipolar, and its sum is
+    // bounded so a 12-shot stack cannot gut or spike the high band. The old
+    // lines above stay untouched, so any old-8-only stack is bit-identical.
+    if (has('fairy')) { cutoff = Math.min(cutoff, 5000); chorus = Math.max(chorus, 0.3); delay = Math.max(delay, 0.4); shelf += 1; }
+    if (has('shrimp')) { cutoff = Math.min(cutoff, 3200); q = Math.max(q, 3); chorus = Math.max(chorus, 0.1); delay = Math.max(delay, 0.55); shelf += 3; }
+    if (has('glass')) { cutoff = Math.min(cutoff, 9000); chorus = Math.max(chorus, 0.2); delay = Math.max(delay, 0.35); shelf += 1.5; }
+    if (has('void')) { cutoff = Math.min(cutoff, 700); q = Math.max(q, 2); chorus = Math.max(chorus, 0.1); delay = Math.max(delay, 0.6); shelf -= 5; }
+    shelf = clamp(shelf, -6, 6);
 
     const now = this.ctx.currentTime;
     this.drinkFilter.frequency.setTargetAtTime(cutoff, now, 0.18);

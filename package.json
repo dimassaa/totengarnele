@@ -1,13 +1,27 @@
 {
   "name": "totengarnele",
   "version": "1.0.0",
-  "description": "Rave simulator: procedural techno, bar effects and far too many shrimp",
+  "description": "A browser rave: 16 procedural techno tracks, 12 drink effects, 7 LED screens and hundreds of dancing shrimp.",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test"
   },
   "type": "module",
+  "author": "dimassaa",
+  "license": "MIT",
+  "keywords": [
+    "rave",
+    "techno",
+    "procedural-music",
+    "web-audio",
+    "canvas",
+    "webgl",
+    "pwa",
+    "creative-coding",
+    "music-visualizer"
+  ],
   "devDependencies": {
     "vite": "^8.4.2"
   },

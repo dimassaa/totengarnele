@@ -1,7 +1,7 @@
 /** Colour scripts for the room. One per track, so the club changes skin. */
 export const PALETTES = {
   blood: {
-    label: 'КРОВЬ',
+    label: 'BLOOD',
     bg1: '#120207',
     bg2: '#050104',
     wall: '#1a050c',
@@ -17,7 +17,7 @@ export const PALETTES = {
     ui2: '#ff8a3d',
   },
   acid: {
-    label: 'КИСЛОТА',
+    label: 'ACID',
     bg1: '#04120a',
     bg2: '#010603',
     wall: '#071a0e',
@@ -33,7 +33,7 @@ export const PALETTES = {
     ui2: '#2effc3',
   },
   rust: {
-    label: 'РЖАВЧИНА',
+    label: 'RUST',
     bg1: '#120703',
     bg2: '#050201',
     wall: '#1c0b05',
@@ -49,7 +49,7 @@ export const PALETTES = {
     ui2: '#ffb03a',
   },
   magenta: {
-    label: 'МАГЕНТА',
+    label: 'MAGENTA',
     bg1: '#0d0312',
     bg2: '#040106',
     wall: '#170620',
@@ -65,7 +65,7 @@ export const PALETTES = {
     ui2: '#a06bff',
   },
   toxic: {
-    label: 'ТОКСИН',
+    label: 'TOXIN',
     bg1: '#0c0d02',
     bg2: '#030401',
     wall: '#151703',
@@ -81,7 +81,7 @@ export const PALETTES = {
     ui2: '#8dff00',
   },
   violet: {
-    label: 'ГИПНОЗ',
+    label: 'HYPNOSIS',
     bg1: '#08021a',
     bg2: '#020106',
     wall: '#0f0524',
@@ -97,7 +97,7 @@ export const PALETTES = {
     ui2: '#2ec4ff',
   },
   teal: {
-    label: 'АКВАРИУМ',
+    label: 'AQUARIUM',
     bg1: '#02110f',
     bg2: '#010504',
     wall: '#031a18',
@@ -113,7 +113,7 @@ export const PALETTES = {
     ui2: '#2ec4ff',
   },
   cyan: {
-    label: 'НЕОН',
+    label: 'NEON',
     bg1: '#020c16',
     bg2: '#010307',
     wall: '#031320',
@@ -129,7 +129,7 @@ export const PALETTES = {
     ui2: '#ff2ec4',
   },
   amber: {
-    label: 'ЯНТАРЬ',
+    label: 'AMBER',
     bg1: '#120b02',
     bg2: '#050301',
     wall: '#1a1004',
@@ -145,7 +145,7 @@ export const PALETTES = {
     ui2: '#ff8a1a',
   },
   lime: {
-    label: 'БУНКЕР',
+    label: 'BUNKER',
     bg1: '#081104',
     bg2: '#020401',
     wall: '#0d1a06',
@@ -161,7 +161,7 @@ export const PALETTES = {
     ui2: '#1effc3',
   },
   ice: {
-    label: 'ЛЁД',
+    label: 'ICE',
     bg1: '#050a12',
     bg2: '#010205',
     wall: '#0a1220',
@@ -177,7 +177,7 @@ export const PALETTES = {
     ui2: '#4a86ff',
   },
   inferno: {
-    label: 'АД',
+    label: 'HELL',
     bg1: '#160204',
     bg2: '#060101',
     wall: '#200408',
@@ -193,7 +193,7 @@ export const PALETTES = {
     ui2: '#ffb000',
   },
   pink: {
-    label: 'ПРИЛИВ',
+    label: 'TIDE',
     bg1: '#12040e',
     bg2: '#050103',
     wall: '#1c0616',

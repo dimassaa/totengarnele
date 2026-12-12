@@ -9,7 +9,7 @@ const SECTION_LABEL = {
   build: 'BUILD',
   drop: 'DROP',
   break: 'BREAK',
-  drop2: 'DROP II',
+  drop2: 'SECOND DROP',
   outro: 'OUTRO',
 };
 
@@ -17,8 +17,8 @@ const SECTION_FLASH = {
   intro: 'INTRO',
   build: 'BUILD',
   drop: 'DROP',
-  break: 'ПЕРЕДЫШКА',
-  drop2: 'ЕЩЁ',
+  break: 'BREAK',
+  drop2: 'SECOND DROP',
   outro: 'OUTRO',
 };
 
@@ -58,6 +58,14 @@ export function createUI(handlers) {
     ui: $('ui'),
     enter: $('enter'),
     hint: $('hint'),
+    next: $('deckNext'),
+    shuffleBtn: $('shuffleBtn'),
+    calmBtn: $('calmBtn'),
+    calmXBtn: $('calmXBtn'),
+    recBtn: $('recBtn'),
+    shareBtn: $('shareBtn'),
+    secretBtn: $('secretBtn'),
+    barLimit: $('barLimit'),
   };
 
   // --- visualiser bars --------------------------------------------------
@@ -78,7 +86,7 @@ export function createUI(handlers) {
     btn.innerHTML = `
       <span class="dn">${drink.name}</span>
       <span class="ds">${drink.desc}</span>
-      <span class="dm"><b></b><span class="dmeta">${(drink.dur / 1000) | 0} СЕК</span></span>
+      <span class="dm"><b></b><span class="dmeta">${(drink.dur / 1000) | 0} SEC</span></span>
       <span class="timer"><i></i></span>`;
     btn.addEventListener('click', () => handlers.onDrink(drink));
     els.drinks.appendChild(btn);
@@ -141,6 +149,18 @@ export function createUI(handlers) {
     handlers.onAuto(!els.autoBtn.classList.contains('on'));
   });
 
+  // --- retention controls -------------------------------------------------
+  // ui owns the visual toggle state; main owns persistence and audio calls.
+  const toggleState = { shuffle: false, calm: false, unlimited: false };
+
+  els.shuffleBtn.addEventListener('click', () => handlers.onShuffle(!toggleState.shuffle));
+  els.calmBtn.addEventListener('click', () => handlers.onCalm(!toggleState.calm));
+  els.calmXBtn.addEventListener('click', () => handlers.onCalm(true));
+  els.recBtn.addEventListener('click', () => handlers.onRecord());
+  els.shareBtn.addEventListener('click', () => handlers.onShare());
+  // Mouse-only by design: no tab stop, no accessible name, no tooltip.
+  els.secretBtn.addEventListener('click', () => handlers.onUnlimited(!toggleState.unlimited));
+
   // --- help -------------------------------------------------------------
   function toggleHelp(open) {
     const on = open ?? !els.help.classList.contains('open');
@@ -161,7 +181,7 @@ export function createUI(handlers) {
   function toggleUI(hide) {
     const hidden = hide ?? !els.ui.classList.contains('hidden');
     els.ui.classList.toggle('hidden', hidden);
-    if (hidden) toast('интерфейс спрятан · <b>H</b> вернуть');
+    if (hidden) toast('UI hidden · <b>H</b> to bring it back');
   }
 
   let muted = false;
@@ -173,12 +193,12 @@ export function createUI(handlers) {
       els.vol.value = '0';
       els.volNum.textContent = '0';
       handlers.onVolume(0);
-      toast('звук выключен · <b>M</b>');
+      toast('sound off · <b>M</b>');
     } else {
       els.vol.value = String(lastVol);
       els.volNum.textContent = String(lastVol);
       handlers.onVolume(lastVol / 100);
-      toast('звук включён');
+      toast('sound on');
     }
   }
 
@@ -202,11 +222,16 @@ export function createUI(handlers) {
     else if (k === 'h') toggleUI();
     else if (k === 'm') toggleMute();
     else if (k === '?' || (e.key === '/' && e.shiftKey)) toggleHelp();
+    else if (k === 'x') handlers.onCalm(true);
     else if (k === 'f') {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.();
-    } else if (/^[1-8]$/.test(k)) {
+    } else if (/^[1-9]$/.test(k)) {
       const d = DRINKS[Number(k) - 1];
+      if (d) handlers.onDrink(d);
+    } else if (k === '0') {
+      // Drinks 11 and 12 have no key: click only.
+      const d = DRINKS[9];
       if (d) handlers.onDrink(d);
     }
   });
@@ -226,6 +251,8 @@ export function createUI(handlers) {
 
   let lastFlash = '';
   function flashSection(name) {
+    // Calm mode is a photosensitivity promise: no DOM flashes at all.
+    if (document.documentElement.classList.contains('calm')) return;
     const word = SECTION_FLASH[name] || name.toUpperCase();
     if (word === lastFlash) return;
     lastFlash = word;
@@ -244,8 +271,17 @@ export function createUI(handlers) {
   let lastTrack = -1;
   let lastSection = '';
   let lastFxKey = '';
-  let clockSeconds = 3 * 3600 + 12 * 60;
+  // One clock for the whole app. The night runs 8× real time: 03:12 → 07:00
+  // is ≈28.5 real minutes; getNightPhase() feeds the scene from it.
+  const NIGHT_START = 3 * 3600 + 12 * 60;
+  const NIGHT_END = 7 * 3600;
+  const NIGHT_SPEED = 8;
+  let clockSeconds = NIGHT_START;
   let lastClockUpdate = 0;
+
+  function getNightPhase() {
+    return clamp((clockSeconds - NIGHT_START) / (NIGHT_END - NIGHT_START), 0, 1);
+  }
 
   function fmtClock(total) {
     const h = Math.floor(total / 3600) % 24;
@@ -267,6 +303,7 @@ export function createUI(handlers) {
       els.deckGenre.textContent = tr.genre;
       els.genre.textContent = tr.genre;
       els.bpm.textContent = String(tr.bpm);
+      document.title = `TOTENGARNELE — ${tr.title}`;
       trackRows.forEach((row, i) => {
         row.classList.toggle('current', i === state.trackIndex);
       });
@@ -282,11 +319,11 @@ export function createUI(handlers) {
       if (state.playing) {
         flashSection(secName);
         const msg = {
-          drop: 'ДРОП · держись за бар',
-          drop2: 'ВТОРОЙ ДРОП · <b>жёстче</b>',
-          break: 'передышка · <b>бар открыт</b>',
-          build: 'разогрев',
-          outro: 'финал · следующий диджей',
+          drop: 'DROP · hold on to the bar',
+          drop2: 'SECOND DROP · <b>harder</b>',
+          break: 'breather · <b>bar is open</b>',
+          build: 'warm-up',
+          outro: 'finale · next DJ',
         }[secName];
         if (msg) toast(msg, 2200);
       }
@@ -313,7 +350,7 @@ export function createUI(handlers) {
     // clock
     const realNow = Date.now();
     if (realNow - lastClockUpdate > 500) {
-      if (lastClockUpdate) clockSeconds += (realNow - lastClockUpdate) / 1000;
+      if (lastClockUpdate) clockSeconds += ((realNow - lastClockUpdate) / 1000) * NIGHT_SPEED;
       lastClockUpdate = realNow;
       els.clock.textContent = fmtClock(clockSeconds);
     }
@@ -333,7 +370,7 @@ export function createUI(handlers) {
         .map(
           (a) =>
             `<div class="fx-chip" data-fx="${a.drink.id}" style="--c:${a.drink.color}">
-               <span class="fx-label"><b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}с</span>
+               <span class="fx-label"><b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}s</span>
                <div class="fx-bar"><i style="width:${a.left * 100}%"></i></div>
              </div>`
         )
@@ -343,7 +380,7 @@ export function createUI(handlers) {
         const chip = els.fxStack.querySelector(`[data-fx="${a.drink.id}"]`);
         if (!chip) return;
         const label = chip.querySelector('.fx-label');
-        if (label) label.innerHTML = `<b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}с`;
+        if (label) label.innerHTML = `<b>${a.drink.name}</b> · ${(a.remaining / 1000).toFixed(0)}s`;
         const bar = chip.querySelector('.fx-bar i');
         if (bar) bar.style.width = `${a.left * 100}%`;
       });
@@ -359,26 +396,65 @@ export function createUI(handlers) {
       ui.btn.classList.toggle('disabled', !can.ok);
       if (act) {
         ui.timer.style.width = `${act.left * 100}%`;
-        ui.meta.textContent = `АКТИВЕН ${Math.ceil(act.remaining / 1000)} С`;
+        ui.meta.textContent = `ACTIVE ${Math.ceil(act.remaining / 1000)} S`;
       } else if (cd > 0) {
         ui.timer.style.width = `${(1 - cd / drink.cd) * 100}%`;
-        ui.meta.textContent = `ОСТЫВАЕТ ${Math.ceil(cd / 1000)} С`;
+        ui.meta.textContent = `COOLING ${Math.ceil(cd / 1000)} S`;
       } else {
         ui.timer.style.width = '0%';
-        ui.meta.textContent = `${(drink.dur / 1000) | 0} СЕК`;
+        ui.meta.textContent = `${(drink.dur / 1000) | 0} SEC`;
       }
     }
   }
 
   function setPlaying(playing) {
     els.playBtn.classList.toggle('paused', !playing);
-    els.playBtn.title = playing ? 'Пауза (Space)' : 'Продолжить (Space)';
+    els.playBtn.title = playing ? 'Pause (Space)' : 'Resume (Space)';
     els.live.classList.toggle('off', !playing);
   }
 
   function setAuto(on) {
     els.autoBtn.classList.toggle('on', on);
     els.autoBtn.textContent = on ? 'AUTO ON' : 'AUTO OFF';
+  }
+
+  function setShuffle(on) {
+    toggleState.shuffle = !!on;
+    els.shuffleBtn.classList.toggle('on', on);
+  }
+
+  function setCalm(on) {
+    toggleState.calm = !!on;
+    els.calmBtn.classList.toggle('on', on);
+    els.calmXBtn.classList.toggle('on', on);
+  }
+
+  function setUnlimited(on) {
+    toggleState.unlimited = !!on;
+    els.barLimit.textContent = on ? '∞ NO LIMIT' : 'max 3 effects';
+    els.secretBtn.classList.toggle('on', on);
+    els.secretBtn.textContent = on ? '∞' : '';
+  }
+
+  let nextTitle = '';
+  function setNext(title) {
+    if (title === nextTitle) return;
+    nextTitle = title;
+    els.next.textContent = title ? `NEXT: ${title}` : '';
+  }
+
+  let recSecond = -1;
+  function setRecording(on, ms = 0) {
+    els.recBtn.classList.toggle('on', on);
+    if (!on) {
+      els.recBtn.textContent = 'REC';
+      recSecond = -1;
+      return;
+    }
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec === recSecond) return;
+    recSecond = sec;
+    els.recBtn.textContent = `● REC ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   }
 
   function setLoading(pct) {
@@ -396,5 +472,22 @@ export function createUI(handlers) {
     els.ui.classList.remove('hidden');
   }
 
-  return { update, toast, flashSection, setPlaying, setAuto, setLoading, setCrowd, enterDone, toggleBar, toggleList };
+  return {
+    update,
+    toast,
+    flashSection,
+    setPlaying,
+    setAuto,
+    setShuffle,
+    setCalm,
+    setUnlimited,
+    setNext,
+    setRecording,
+    getNightPhase,
+    setLoading,
+    setCrowd,
+    enterDone,
+    toggleBar,
+    toggleList,
+  };
 }

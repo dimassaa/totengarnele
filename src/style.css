@@ -236,8 +236,62 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   letter-spacing: 0.14em;
   color: var(--muted);
 }
+.bar-limit { display: flex; align-items: center; gap: 7px; }
+.foot-link {
+  pointer-events: auto;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 3px;
+}
+.foot-link:hover { color: var(--accent); }
 
-.drinks { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; overflow-y: auto; min-height: 0; padding-right: 2px; margin-top: 10px; }
+/* Not a control: a 12 px dot at 8% opacity with no label, no tab stop and no
+   accessible name. Hover reveals it; clicking is the only way in. */
+.secret {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: #ff2e5b;
+  color: transparent;
+  opacity: 0.08;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: default;
+  transition: opacity 0.25s, box-shadow 0.25s, color 0.25s;
+}
+.secret:hover { opacity: 0.9; box-shadow: 0 0 10px #ff2e5b; }
+.secret.on {
+  background: transparent;
+  color: #ff2e5b;
+  opacity: 0.85;
+  box-shadow: 0 0 8px color-mix(in srgb, #ff2e5b 45%, transparent);
+}
+
+/* 12 cards: the grid must scroll, including the 3-column short-screen layout. */
+.drinks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  grid-auto-rows: min-content;
+  padding-right: 2px;
+  margin-top: 10px;
+}
 .drinks::-webkit-scrollbar { width: 3px; }
 .drinks::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .drink {
@@ -441,6 +495,16 @@ input[type='range']::-moz-range-thumb {
 .deck-artist { color: var(--accent); }
 .deck-genre { color: var(--muted); }
 .dot { opacity: 0.4; }
+.deck-next {
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deck-next:empty { display: none; }
 
 .deck-actions { display: flex; align-items: center; gap: 6px; }
 .neon-btn {
@@ -478,6 +542,15 @@ input[type='range']::-moz-range-thumb {
 }
 .toggle.on { color: var(--accent2); border-color: color-mix(in srgb, var(--accent2) 50%, transparent); }
 .toggle:hover { border-color: var(--accent2); }
+.toggle.rec.on {
+  color: #ff2e5b;
+  border-color: #ff2e5b;
+  background: rgba(255, 46, 91, 0.12);
+  animation: recBlink 1.2s infinite steps(1);
+}
+@keyframes recBlink { 50% { opacity: 0.55; } }
+.ghost-btn.panic { width: 26px; font-size: 10px; }
+.ghost-btn.panic.on { color: #0a0410; background: var(--accent); border-color: var(--accent); }
 
 /* ======================== OVERLAYS ======================== */
 .fx-stack {
@@ -489,7 +562,19 @@ input[type='range']::-moz-range-thumb {
   gap: 6px;
   align-items: flex-end;
   z-index: 4;
+  /* Unlimited can stack more than three drinks: scroll instead of covering the set. */
+  max-height: min(46vh, 320px);
+  overflow-y: auto;
+  padding-right: 2px;
+  /* .ui is pointer-events:none, so re-enable here or >N chips are clipped
+     with no way to reach them. */
+  pointer-events: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent;
 }
+.fx-stack::-webkit-scrollbar { width: 4px; }
+.fx-stack::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .fx-chip {
   --c: var(--accent);
   width: 178px;
@@ -525,6 +610,9 @@ input[type='range']::-moz-range-thumb {
   z-index: 2;
 }
 .section-flash.go { animation: flashWord 1.5s cubic-bezier(0.16, 1, 0.3, 1); }
+/* Calm mode: B owns these two DOM flashes; C suppresses the canvas ones. */
+.calm .section-flash,
+.calm .enter-strobe { display: none; }
 @keyframes flashWord {
   0% { opacity: 0; transform: scale(1.18); filter: blur(10px); }
   12% { opacity: 0.85; transform: scale(1); filter: blur(0); }

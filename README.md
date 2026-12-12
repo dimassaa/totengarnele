@@ -1,153 +1,166 @@
 # TOTENGARNELE
 
-Креветочный рейв в браузере: процедурный техно-сет, бар с экранными эффектами и несколько сотен танцующих наркоманских креветок.
+A shrimp rave in the browser: 16 procedural tracks, 12 shots that change the screen and the sound, 7 mini screens mirroring the main LED frame, and several hundred dancing shrimp.
 
-![Клуб TOTENGARNELE в момент дропа](docs/shot-club.jpg)
+![The TOTENGARNELE club mid-drop](docs/shot-club.jpg)
 
-## Что это
+## What it is
 
-TOTENGARNELE — симулятор подвального рейва. Видео нет: мелодии и бас синтезируются на месте через Web Audio, барабаны собраны из 25 ваншотов, отрендеренных из MIT/CC0-банков, графика рисуется на canvas, а эффекты бара — это один WebGL-шейдер. Открыл вкладку, вошёл в клуб, оставил играть фоном.
+A basement club that lives in one tab. The music is synthesized on the spot, the drums are assembled from MIT/CC0 one-shots, the graphics are drawn on Canvas 2D, and the bar effects run through a WebGL shader. Everything works offline after the first load and installs as a PWA.
 
-- **13 треков** от хард-техно до габбера и хардстайла. У каждого свой BPM, тональность, грув, аранжировка и световая палитра. Барабаны — гибрид синтеза и настоящих 808/909/перкуссионных ваншотов; acid-линия мутирует каждые 4 такта.
-- **Бар «Токсичный прилив»**: 8 шотов, каждый включает временный эффект на экран **и** на музыку — фильтр, хорус, дилей и глитч-гейт меняются вместе с картинкой.
-- **~400–800 креветок** в зале: танцуют, прыгают, тусуются в мосhe, поднимают глоустики, снимают на телефоны, иногда летают над толпой.
-- **Живой клуб**: LED-стена, лазеры, дым, строб, диджей за пультом, бармен, спикеры и бар, по которому можно кликнуть.
-- **Фоновое прослушивание**: автосмена треков, скрытие интерфейса, увеличенный буфер планирования при скрытой вкладке.
+- **16 tracks**: hard techno, acid, schranz, gabber, industrial, hard trance, psy, electro, minimal, breakbeat, dark disco, hardcore, hardstyle, hard groove, jungle, progressive trance. Each has its own BPM, key, groove, arrangement, hook and palette.
+- **12 drinks** and a hidden button that removes the 3-effect limit. Every shot changes both the picture and the music.
+- **7 mini screens** (CH 01–07): each shows the same frame as the main LED, with its own crop and zoom. In text mode every panel shows the full frame so the word fits.
+- **~600 shrimp** in the room: 256 px sprites, glasses, glowsticks, phones, a mosh pit, surfers.
+- **A bar, a DJ booth, a drone, a disco ball, lasers, smoke, pyro on drops, and sunrise by 07:00.**
 
 > [!WARNING]
-> В приложении есть вспышки и стробы. Если мигающий свет вызывает у тебя дискомфорт или приступы, не входи. Громкость по умолчанию 72% — начни с меньшей.
+> Flashes, strobes and loud sound. If flashing light makes you uncomfortable or can trigger a seizure, do not enter. The `CALM` / `X` button removes flashes, lasers and pyro without leaving the club. More than three effects at once is only available through the secret button; it is a deliberately extreme mode.
 
-## Запуск
+## Run
 
-Нужен Node.js 20.19+ (или 22.12+) и браузер с Web Audio и WebGL.
+You need Node.js 20.19+ (or 22.12+) and a browser with Web Audio and WebGL.
 
 ```bash
 npm install
-npm run dev
-```
-
-Открой `http://localhost:5173` и нажми «Войти в клуб». Звук стартует только после клика — этого требует автоплей-политика браузеров.
-
-Сборка и локальный предпросмотр:
-
-```bash
+npm run dev        # http://localhost:5173
 npm run build
-npm run preview
+npm run preview    # static dist/, PWA registers only here
+npm test           # node:test, track invariants + locale guard
 ```
 
-`dist/` — обычная статика, её можно положить на любой хостинг. Внешних CDN и сетевых запросов нет: шрифты лежат в `public/fonts`, звук и графика генерируются в рантайме. После первой загрузки всё работает офлайн.
+`dist/` is plain static output. There are no external CDNs: the fonts and the drum bank live in `public/`, and the audio and scene are generated at runtime.
 
-## Управление
+## Controls
 
-| Клавиша | Действие |
+| Key | Action |
 | --- | --- |
-| `Space` | пауза / продолжить |
-| `←` / `→` | предыдущий / следующий трек |
-| `B` | меню бара |
-| `T` | плейлист |
-| `1`–`8` | выпить шот |
-| `M` | выключить / включить звук |
-| `H` | спрятать интерфейс |
-| `F` | полный экран |
-| `?` | помощь |
-| `Esc` | закрыть панели |
+| `Space` | pause / resume |
+| `←` / `→` | previous / next track |
+| `B` | bar menu |
+| `T` | playlist |
+| `1`–`9`, `0` | shots 1–10; 11–12 by click |
+| `M` | mute / unmute |
+| `H` | hide the interface |
+| `F` | fullscreen |
+| `X` | calm / panic |
+| `?` | help |
+| `Esc` | close panels |
 
-Клик по стойке бара в зале открывает меню. Клик по диджею ставит следующий трек.
+On the deck: `SHUFFLE`, `CALM`, `X`, `REC` (a 5-minute mixtape in `.webm`), `AUTO`. The set link is in the playlist footer. Click the bar counter to open the menu; click the DJ to queue the next track.
 
-## Бар
+## Bar
 
-| Шот | Эффект | Длительность |
+| Shot | Effect | Duration |
 | --- | --- | --- |
-| НЕОН-ШОТ | все цвета едут по кругу | 16 с |
-| ДВОЙНАЯ ДОЗА | двоение и хроматическая аберрация | 15 с |
-| КИСЛОТА | бочка, волны, кислотный сдвиг цвета | 20 с |
-| ЛУННАЯ ПЫЛЬ | мягкое свечение, дым, зерно | 18 с |
-| ЭНЕРГЕТИК | вспышки в такт, пульс зума | 14 с |
-| ТЁМНАЯ МАТЕРИЯ | инверсия и фиолетовый сдвиг | 15 с |
-| ГЛЮК | пиксели, срезы кадра, джиттер | 13 с |
-| КАЛЕЙДОСКОП | зал складывается в мандалу | 17 с |
+| NEON SHOT | colours ride in circles, chorus | 16 s |
+| DOUBLE DOSE | double vision, RGB, chorus | 15 s |
+| ACID | warp, waves, 2.6 kHz filter, delay | 20 s |
+| MOON DUST | glow, smoke, grain, long delay | 18 s |
+| ENERGY | beat-synced flashes, brightness, shelf | 14 s |
+| DARK MATTER | inversion, low-pass, delay | 15 s |
+| GLITCH | pixels, slices, gate stutter | 13 s |
+| KALEIDOSCOPE | mandala, chorus, delay | 17 s |
+| GREEN FAIRY | partial mandala, green shift, 5 kHz filter | 21 s |
+| SHRIMP BLOOD | red tint, kick-timed strobe, 3.2 kHz filter | 18 s |
+| GLASS GREY | ghost, pixels, scanlines, 9 kHz filter | 16 s |
+| BLACK HOLE | inversion, slices, vignette, 700 Hz filter | 15 s |
 
-Эффекты складываются, но не больше трёх одновременно. У каждого есть перезарядка, чтобы экран не превращался в кашу навсегда.
+**The secret button** is a nearly invisible dot (opacity 0.08) in the bottom-right corner of the bar menu footer. It appears on hover; clicking it lifts the 3-active-effect cap, shows `∞ NO LIMIT`, and persists after a reload. Cooldowns remain; only the count is uncapped. Turning it off immediately leaves the 3 newest effects.
 
-![Бар и эффект «Кислота»](docs/shot-acid.jpg)
+![The bar, 12 drinks and the secret mode](docs/shot-acid.jpg)
 
-## Треки
+## Tracks
 
-| № | Название | Жанр | BPM |
+| # | Track / artist | Genre | BPM |
 | --- | --- | --- | --- |
-| 01 | Мясорубка | Hard Techno | 152 |
-| 02 | Кислотный трип | Acid Techno | 142 |
-| 03 | Шранц-бойня | Schranz | 158 |
-| 04 | Габбер-креветка | Gabber | 178 |
-| 05 | Тотентанц | Industrial | 146 |
-| 06 | Транс-гипноз | Hard Trance | 150 |
-| 07 | Психо-аквариум | Psytrance | 146 |
-| 08 | Электро-криль | Electro | 132 |
-| 09 | Минимал-монолит | Minimal | 128 |
-| 10 | Брейкбит-бункер | Breakbeat | 140 |
-| 11 | Дарк-диско | Dark Disco | 124 |
-| 12 | Финальный ад | Hardcore | 170 |
-| 13 | Хардстайл-прилив | Hardstyle | 155 |
+| 01 | MEAT GRINDER / DJ SHRIMP | Hard Techno | 152 |
+| 02 | ACID TRIP / MOLLUSK-303 | Acid Techno | 142 |
+| 03 | SCHRANZ SLAUGHTER / CARAPACE | Schranz | 158 |
+| 04 | GABBER SHRIMP / KRILL BRIGADE | Gabber | 178 |
+| 05 | TOTENTANZ / HYDRA | Industrial | 146 |
+| 06 | TRANCE HYPNOSIS / DJ AQUARIUM | Hard Trance | 150 |
+| 07 | PSYCHO AQUARIUM / SHRIMP SHAMAN | Psytrance | 146 |
+| 08 | ELECTRO KRILL / ROBO CRAB | Electro | 132 |
+| 09 | MINIMAL MONOLITH / SILENT CRAB | Minimal | 128 |
+| 10 | BREAKBEAT BUNKER / BROKEN TAIL | Breakbeat | 140 |
+| 11 | DARK DISCO / COUNT SQUID | Dark Disco | 124 |
+| 12 | FINAL HELL / SHRIMP CHOIR | Hardcore | 170 |
+| 13 | HARDSTYLE TIDE / TIDE BRIGADE | Hardstyle | 155 |
+| 14 | DUST PUMP / GROOVE SHRIMP | Hard Groove | 146 |
+| 15 | SHRIMP JUNGLE / KRILL COMMANDO | Jungle | 168 |
+| 16 | COLD DAWN / AURORA SHRIMP | Progressive Trance | 136 |
 
-У каждого трека своя структура: intro → build → drop → break → build → drop2 → outro. Внутри — 16-шаговые паттерны кика, клэпа, хэтов, перкуссии, баса, acid-линии, стабов, пэда и лида. BPM, тональность, свинг и плотность свои.
+Structure: intro → build → drop → break → build → drop2 → outro, with per-track bar counts and release windows since v4. Inside are 16-step patterns, swing, ghost notes, fills, acid mutations every 4 bars, and per-track phrase movement: a `prog` offset transposes the pitched layers in key every four bars, and drop2 lifts lead and hook by two scale degrees; the hook itself is a separate voice that by default enters only in drop2. Order can be shuffled; seed/order replay via `?seed=&order=&track=`.
 
-## Как это устроено
+## How it works
 
-**Звук.** `src/audio/engine.js` — секвенсор с lookahead-планированием: каждые 25 мс он ставит в очередь события на 120 мс вперёд. Шаги привязаны к `AudioContext.currentTime`, поэтому свет и креветки читают ту же сетку (`getState()`), а не гадают по `requestAnimationFrame`. Барабаны — гибрид: синтезированные кик/хэты/клэп слоятся с ваншотами из `rave-kit.wav` (25 хит-срезов: 808, 909-стиль, VCSL-перкуссия). Бас, acid, стабы и пэды остаются синтезом. В тракте — сайдчейн-дак, шинный хорус, реверб с pre-delay и EQ, ping-pong дилей, сатурация и лимитер. Фильтр аранжировки закрывается на билдах, гейт-статтер рубит последние две доли, а дроп открывает фильтр за 0,4 с. В фоновой вкладке lookahead растёт до 2,8 с, чтобы музыка не рвалась при троттлинге таймеров.
+**Sound.** `src/audio/engine.js` is a lookahead scheduler; steps are tied to `AudioContext.currentTime`, so the lights, mini screens and shrimp read the same grid. Kick: a short body ≤0.32 s, an audible beater around −4…−6 dB below the body, a sample sub layer below 140 Hz, tuned to the key. Drums are a hybrid of synthesis and 25 one-shots from `rave-kit.wav` (808, 909-style, VCSL percussion). The chain includes a sidechain shelf at 110 Hz, a separate kick rumble, a master compressor/limiter, a reverb with pre-delay and EQ, and a ping-pong delay. The arrangement filter closes on builds, the gate cuts the last two beats, and the drop opens the filter over 0.4 s; track transitions use filter/echo and an impact. A background tab uses `clock-worklet.js` (a post every 1024 frames) or the `setInterval` fallback with `?noworklet`. Each track also carries a six-field `groove` (ghost hats, ghost claps, ghost percussion, ride, send space, human micro-timing), so the drums breathe by genre.
 
-**Сцена.** `src/scene/scene.js` — Canvas 2D: индустриальная стена, LED-экран с восемью режимами, лазеры, дым, диджей, бар, спикеры и толпа. Спрайты креветок (12 цветов × 6 поз) запекаются в 256 px, а очки и глоустики — отдельные оверлеи с высоким разрешением на per-pose якорях (`src/scene/shrimp.js`). В кадре остаются только `drawImage` с трансформами.
+**Old-track individuality.** The 13 original tracks each have their own arrangement and hook (plus a second `hookB` for drop2), and a distinct combination of bass, drum, timbre and FX choices; some still share a bass cell or a send profile. The engine exposes the switches that make this data-driven — per-track `release` and `hookIn`/`leadIn`, separate hook/lead octaves, per-track `lift`, break overrides (`brk`), pad phrase shift, `wave`/`detune`/`voices` on bass, acid, lead, stab and pad, a real reverse-bass envelope, engine-side hat/openhat/clap sample overrides, and `fx.rev`/`fx.del` send levels.
 
-**Эффекты.** `src/scene/postfx.js` — WebGL-шейдер поверх сцены: barrel warp, wobble, RGB split, ghost, kaleidoscope, pixelate, slice, hue/contrast/tint, scanlines, noise, strobe и vignette. Менеджер шотов (`src/scene/drinks.js`) плавно вводит и выводит параметры с затуханием, а `audio.setDrinkFx()` параллельно ведёт фильтр, хорус, дилей и глитч-гейт музыки.
+**Scene.** `src/scene/scene.js` is an industrial basement: an LED wall, 7 mini screens (CH 01–07) mirroring the main LED frame with their own crop and zoom (no separate generators; in text mode all panels show the full frame so the word fits), two decks and two CDJs, a 4-channel mixer, a drum machine, an FX rack, a laptop, a fan, a drone, a disco ball, swinging lamps, a neon banner and a shrimp at the bar. Shrimp sprites: 12 colours × 6 poses, 256 px bodies, with glasses/glowsticks as separate 4× overlays on per-pose anchors. The night turns to dawn by 07:00; drops fire pyro/CO₂, and `calm` removes lasers, flashes and pyro. DUST PUMP, SHRIMP JUNGLE and COLD DAWN own the `dust`, `jungle` and `dawn` LED modes, so their mini screens are not reused from older tracks.
 
-**Качество.** Если WebGL-проход стабильно медленный (например, software-рендеринг), разрешение пост-обработки автоматически снижается. Сцена при этом остаётся полного размера.
+**Effects.** `src/scene/postfx.js` is one WebGL shader: warp, wobble, RGB split, ghost, kaleidoscope, pixelate, slice, hue/contrast/tint, scanlines, noise, strobe, vignette. `src/scene/drinks.js` fades parameters in and out and enforces the limit/cooldowns. `audio.setDrinkFx()` drives the music filter, chorus, delay and glitch gate in parallel.
 
-## Отладка
+**Interface.** `src/ui.js`/`src/main.js`: 12 cards, the hidden secret, shuffle/next-up, persistence in `localStorage`, a night clock (8×, 03:12→07:00 ≈ 28.5 min), the recorder, the set link, and a guest DJ. `src/pwa.js` + `public/sw.js` provide the offline shell, manifest and icons; `test/tracks.test.js` holds the track invariants, and `test/locale.test.js` guards the shipped files against Cyrillic.
 
-- `?sharp` — отключить адаптивное снижение разрешения пост-обработки (нужно для скриншотов и проверки картинки).
-- `?nofx` — отключить WebGL-пост полностью; сцена рисуется напрямую.
-- `window.__rave` — движок, эффекты, сцена и счётчики кадра: `__rave.audio.getState()`, `__rave.perf`.
+![Mini screens mirroring the main LED: rings and the full text frame](docs/shot-minis.jpg)
 
-## Проверка
+## Debug
 
-- `npx vite build` собирается без ошибок.
-- Прогнано в headless Chrome: вход, старт звука, смена трека, пауза/продолжение, все 8 шотов, наложение эффектов, плейлист, автосмена аранжировки, скрытие интерфейса, загрузка `rave-kit.wav`, связка «шот → фильтр/хорус/дилей» и её восстановление после эффекта.
-- Мастер-выход записан через `MediaRecorder` и проанализирован: 4/4-кик на 152 BPM, структура секций, переход build → drop с фильтром и статтером, пик −2,8 dB без клиппинга. Интегральная громкость дропа −13,0 LUFS, брейк тише на несколько дБ. Полосы 20–60 / 60–250 / 250–2k / 2k–8k / 8k+ сведены без перекоса в кашу; ВЧ подняты к 909-хэтам, но не выше +4 дБ к старому синтезу.
-- Вёрстка проверена на 1600×900, 1280×577 и 390×844.
+- `?sharp` — do not lower the post-processing resolution on slow WebGL.
+- `?nofx` — no WebGL post pass.
+- `?noworklet` — force `setInterval` instead of AudioWorklet.
+- `?seed=<n>&order=<0,1,...>&track=<n>` — a reproducible set.
+- `window.__rave` — `audio`, `scene`, `effects`, `perf`. Kick solo: `__rave.audio.setSoloKick(true)` / `false`.
 
-Автотестов нет: для аудио и canvas-сцены тестовый фреймворк в проекте не заведён, проверка шла через браузер.
+## Verification
 
-## Ограничения
+- `npm test` — 18/18 on Node 26; `npx vite build` builds.
+- PWA: preview, manifest 200, SW active, `rave-v3-6` + runtime caches, and an offline reload works after the preview is stopped.
+- Browser (Chrome, 1600×900 / 1280×577 / 390×844 for entry): 12 cards, the `∞` secret, 4–6 simultaneous effects, chip scrolling, calm, recorder → “mixtape saved”, night clock, track title, shuffle, seed/order/link, `?noworklet` fallback; the 7 mini screens mirror the main LED on tracks 0 (rings) and 3 (mascot) at 1600×900 and 1280×720.
+- Audio via `MediaRecorder`: drop −16.5 LUFS, peak −2.8 dB; kick solo peak −3.9, 150–400 Hz 9.8 dB below the low end, 2–6 kHz −41 dB, above 7 kHz −50 dB; the build→drop gap is visible in the waveform; `setSoloKick` mutes the room and the returns.
+- Scene: ~4.8 ms per 1600×900 draw in headless software; the post pass costs ~84 ms in software (20 FPS), and it is cheap on a real GPU. The numbers come from headless, not from the target GPU.
 
-- Дизайн рассчитан на альбомную ориентацию. На телефоне в портрете сцена кадрируется по центру — бар и часть зала уходят за край.
-- Барабаны больше не полностью синтетические: `rave-kit.wav` — 1,4 МБ ваншотов. Без него движок откатывается на синтез, но звучит беднее.
-- На software-WebGL высокие спрайты и пост-проход стоят дороже; на реальной видеокарте рисование сцены ~3 мс.
-- На software-WebGL (headless, старые машины) пост-обработка автоматически теряет резкость; на обычной видеокарте идёт полное разрешение.
-- Музыка процедурная, это не записанный сет: треки бесконечно варьируются, но не звучат как готовый релиз.
-- Настройки (громкость, трек, эффекты) не сохраняются между перезагрузками.
-- Нет лицензии: проект не объявляет условий использования.
+## Limits
 
-## Структура
+- **Not checked by ear.** The mix was tuned by measurements and samples; the kick is about 3.5 dB quieter than before. A/B: `setSoloKick(true)` and the volume; if it sounds thin, raise `KICK_BODY`, not the click.
+- **12 effects / unlimited** — an extreme mode: photosensitivity and performance are the user's responsibility; `CALM` is mandatory.
+- **Mobile layout and tutorial** — out of scope; mobile portrait only crops the scene.
+- **The second room and the sprite atlas** are deferred.
+- **The PWA cache** is versioned by hand (`rave-v3-6`); bump it after a deploy or the offline shell stays stale.
+- **Tests** — track invariants and the locale guard; there are no end-to-end or audio tests, and the browser is checked manually.
+
+## Structure
 
 ```
-index.html               разметка HUD, бара, плейлиста, входа
-src/main.js              загрузка, рендер-цикл, связка модулей
-src/ui.js                DOM-интерфейс, клавиатура, тосты
-src/style.css            визуальный стиль
-src/audio/tracks.js      13 пресетов и аранжировки
-src/audio/engine.js      синтез, сэмплер, секвенсор, микшер
-src/audio/samples.js     загрузка drum-банка
-public/samples/          rave-kit.wav/.json + лицензии
-src/scene/scene.js       клуб, толпа, свет
-src/scene/shrimp.js      запекание спрайтов креветок
-src/scene/postfx.js      WebGL-эффекты
-src/scene/drinks.js      шоты и их тайминги
-src/scene/palettes.js    палитры клуба
-public/fonts/            Unbounded и JetBrains Mono (OFL), локально
-docs/                    скриншоты
+index.html               HUD, bar, playlist, entry markup
+src/main.js              boot, render loop, module wiring
+src/ui.js                HUD, 12 drinks, secret, recorder UI, clock
+src/recorder.js          MediaRecorder → webm
+src/pwa.js               SW registration (production)
+src/audio/tracks.js      16 presets, hooks, arrangements
+src/audio/engine.js      synthesis, sampler, sequencer, seed/order, mixer
+src/audio/samples.js     drum bank loading
+src/scene/scene.js       club, crowd, 7 mini screens, gear, light
+src/scene/shrimp.js      256 px bodies + overlays
+src/scene/postfx.js      WebGL effects
+src/scene/drinks.js      12 shots, limit/unlimited
+src/scene/palettes.js    palettes
+public/samples/          rave-kit.wav/.json + licenses
+public/clock-worklet.js  audio clock for the background
+public/sw.js, manifest   PWA
+test/tracks.test.js      node:test
+test/locale.test.js      Cyrillic guard
+docs/                    screenshots
+LICENSE                  MIT
 ```
 
-![Полноэкранный режим без интерфейса](docs/shot-fullscreen.jpg)
+![The DJ booth](docs/shot-desk.jpg)
 
-## Лицензия
+## License
 
-No license declared. Шрифты Unbounded и JetBrains Mono распространяются по SIL Open Font License 1.1 (`public/fonts/OFL-*.txt`). Барабанные ваншоты отрендерены из FluidR3_GM (MIT, Frank Wen), HS-TR-808-Drums (MIT, HammerSound) и VCSL (CC0); полные тексты и атрибуция — в `public/samples/LICENSES/`.
+MIT © 2026 [dimassaa](https://github.com/dimassaa). See [`LICENSE`](LICENSE).
+
+The Unbounded and JetBrains Mono fonts are SIL OFL 1.1 (`public/fonts/OFL-*.txt`). The drum one-shots are FluidR3 (MIT, Frank Wen), HS-TR-808 (MIT, HammerSound) and VCSL (CC0); texts and attribution are in `public/samples/LICENSES/`.

@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#06030a" />
-    <meta name="description" content="TOTENGARNELE — креветочный рейв. Процедурный техно-сет, бар с эффектами и очень много танцующих креветок." />
-    <title>TOTENGARNELE — креветочный рейв</title>
+    <meta name="description" content="TOTENGARNELE — shrimp rave. A procedural techno set, an effects bar and a lot of dancing shrimp." />
+    <title>TOTENGARNELE — shrimp rave</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦐</text></svg>" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
     <div id="app">
@@ -19,7 +20,7 @@
         <header class="hud">
           <div class="brand">
             <div class="logo glitch" data-text="TOTENGARNELE">TOTENGARNELE</div>
-            <div class="brand-sub">КРЕВЕТОЧНЫЙ РЕЙВ · ПОДВАЛ №7</div>
+            <div class="brand-sub">SHRIMP RAVE · BASEMENT #7</div>
           </div>
 
           <div class="now">
@@ -29,19 +30,19 @@
               <span class="sep">/</span>
               <span class="sect" id="section">INTRO</span>
             </div>
-            <div class="now-title" id="trackTitle">МЯСОРУБКА</div>
-            <div class="now-artist" id="trackArtist">ДИДЖЕЙ КРЕВЕТКА</div>
+            <div class="now-title" id="trackTitle">MEAT GRINDER</div>
+            <div class="now-artist" id="trackArtist">DJ SHRIMP</div>
           </div>
 
           <div class="status">
             <div class="live" id="live"><i></i>LIVE</div>
             <div class="clock-wrap">
               <div class="clock" id="clock">03:00:00</div>
-              <div class="crowdline"><b id="crowdCount">0</b> КРЕВЕТОК В ЗАЛЕ</div>
+              <div class="crowdline"><b id="crowdCount">0</b> SHRIMP IN THE ROOM</div>
             </div>
             <div class="status-btns">
-              <button class="ghost-btn" id="helpBtn" title="Управление (?)">?</button>
-              <button class="ghost-btn" id="fsBtn" title="Полный экран (F)">⛶</button>
+              <button class="ghost-btn" id="helpBtn" title="Controls (?)">?</button>
+              <button class="ghost-btn" id="fsBtn" title="Fullscreen (F)">⛶</button>
             </div>
           </div>
         </header>
@@ -53,38 +54,47 @@
         <aside class="panel bar-panel" id="barPanel" aria-hidden="true">
           <div class="panel-head">
             <div>
-              <div class="panel-kicker">БАР «ТОКСИЧНЫЙ ПРИЛИВ»</div>
-              <div class="panel-title">МЕНЮ</div>
+              <div class="panel-kicker">TOXIC TIDE BAR</div>
+              <div class="panel-title">MENU</div>
             </div>
-            <button class="close" data-close="barPanel" title="Закрыть">×</button>
+            <button class="close" data-close="barPanel" title="Close">×</button>
           </div>
-          <p class="bar-note">Один глоток — и зал становится другим. Держится недолго.</p>
+          <p class="bar-note">One sip and the room changes. It doesn't last.</p>
           <div class="drinks" id="drinks"></div>
-          <div class="bar-foot"><span>[1]–[8] налить</span><span>макс. 3 эффекта</span></div>
+          <div class="bar-foot">
+            <span>[1]–[0] pour</span>
+            <span class="bar-limit">
+              <span id="barLimit">max 3 effects</span>
+              <button class="secret" id="secretBtn" type="button" tabindex="-1" aria-hidden="true"></button>
+            </span>
+          </div>
         </aside>
 
         <aside class="panel playlist" id="playlist" aria-hidden="true">
           <div class="panel-head">
             <div>
-              <div class="panel-kicker">СЕТ НА СЕГОДНЯ</div>
-              <div class="panel-title">ТРЕКИ</div>
+              <div class="panel-kicker">TONIGHT'S SET</div>
+              <div class="panel-title">TRACKS</div>
             </div>
-            <button class="close" data-close="playlist" title="Закрыть">×</button>
+            <button class="close" data-close="playlist" title="Close">×</button>
           </div>
           <div class="track-list" id="trackList"></div>
-          <div class="bar-foot"><span>13 треков · всё вживую</span><span>[T]</span></div>
+          <div class="bar-foot">
+            <span>16 tracks · all live</span>
+            <button class="foot-link" id="shareBtn" type="button">SET LINK</button>
+          </div>
         </aside>
 
         <footer class="deck">
           <div class="transport">
-            <button class="tbtn" id="prevBtn" title="Предыдущий (←)">⏮</button>
-            <button class="play" id="playBtn" title="Пауза (Space)"><span class="ico-pause"></span></button>
-            <button class="tbtn" id="nextBtn" title="Следующий (→)">⏭</button>
+            <button class="tbtn" id="prevBtn" title="Previous (←)">⏮</button>
+            <button class="play" id="playBtn" title="Pause (Space)"><span class="ico-pause"></span></button>
+            <button class="tbtn" id="nextBtn" title="Next (→)">⏭</button>
           </div>
 
           <div class="vol-wrap">
             <span>VOL</span>
-            <input id="vol" type="range" min="0" max="100" value="72" aria-label="Громкость" />
+            <input id="vol" type="range" min="0" max="100" value="72" aria-label="Volume" />
             <span id="volNum">72</span>
           </div>
 
@@ -92,29 +102,34 @@
             <div class="viz" id="viz" aria-hidden="true"></div>
             <div class="arrange"><i id="arrangeFill"></i></div>
             <div class="deck-meta">
-              <span class="deck-title" id="deckTitle">МЯСОРУБКА</span>
+              <span class="deck-title" id="deckTitle">MEAT GRINDER</span>
               <span class="dot">·</span>
-              <span class="deck-artist" id="deckArtist">ДИДЖЕЙ КРЕВЕТКА</span>
+              <span class="deck-artist" id="deckArtist">DJ SHRIMP</span>
               <span class="dot">·</span>
               <span class="deck-genre" id="deckGenre">HARD TECHNO</span>
             </div>
+            <div class="deck-next" id="deckNext"></div>
           </div>
 
           <div class="deck-actions">
-            <button class="neon-btn" id="barBtn">БАР <kbd>B</kbd></button>
-            <button class="neon-btn" id="listBtn">ТРЕКИ <kbd>T</kbd></button>
-            <button class="toggle on" id="autoBtn" title="Автосмена треков">AUTO</button>
+            <button class="neon-btn" id="barBtn">BAR <kbd>B</kbd></button>
+            <button class="neon-btn" id="listBtn">TRACKS <kbd>T</kbd></button>
+            <button class="toggle on" id="autoBtn" title="Auto track advance">AUTO</button>
+            <button class="toggle" id="shuffleBtn" title="Shuffle track order">SHUFFLE</button>
+            <button class="toggle" id="calmBtn" title="Calm mode: no flashes">CALM</button>
+            <button class="ghost-btn panic" id="calmXBtn" title="Panic: kill the flashes">X</button>
+            <button class="toggle rec" id="recBtn" title="Record the mix, 5 minutes max">REC</button>
           </div>
         </footer>
 
         <div class="toasts" id="toasts" aria-live="polite"></div>
 
         <div class="hint" id="hint">
-          <span>ПРОБЕЛ — пауза</span><span>B — бар</span><span>T — треки</span><span>H — спрятать</span><span>?</span>
+          <span>SPACE — pause</span><span>B — bar</span><span>T — tracks</span><span>H — hide</span><span>?</span>
         </div>
 
         <div class="mini-ui" id="miniUi">
-          <button id="showUi" class="ghost-btn">ПОКАЗАТЬ ИНТЕРФЕЙС</button>
+          <button id="showUi" class="ghost-btn">SHOW UI</button>
         </div>
       </div>
 
@@ -124,52 +139,52 @@
           <div class="enter-arch"></div>
         </div>
         <div class="enter-inner">
-          <div class="enter-top"><span>СЕГОДНЯ</span><span>·</span><span>ВСЮ НОЧЬ</span><span>·</span><span>ВХОД 18+</span></div>
+          <div class="enter-top"><span>TONIGHT</span><span>·</span><span>ALL NIGHT</span><span>·</span><span>18+</span></div>
           <h1 class="enter-logo glitch" data-text="TOTENGARNELE">TOTENGARNELE</h1>
-          <div class="enter-sub">КРЕВЕТОЧНЫЙ РЕЙВ В ПОДВАЛЕ</div>
+          <div class="enter-sub">SHRIMP RAVE IN THE BASEMENT</div>
           <div class="enter-line">
-            <span></span><b>DJ КРЕВЕТКА</b><b>МОЛЛЮСК-303</b><b>ХОР КРЕВЕТОК</b><b>+10</b><span></span>
+            <span></span><b>DJ SHRIMP</b><b>MOLLUSK-303</b><b>SHRIMP CHOIR</b><b>+10</b><span></span>
           </div>
           <div class="enter-row">
             <button class="enter-btn" id="enterBtn">
-              <span>ВОЙТИ В КЛУБ</span>
+              <span>ENTER THE CLUB</span>
               <em>18+</em>
             </button>
             <div class="enter-side">
               <div class="enter-side-line">00:00 — 07:00</div>
-              <div class="enter-side-line">ПОДВАЛ №7 · НАБЕРЕЖНАЯ</div>
-              <div class="enter-side-line dim">звук включится сам</div>
+              <div class="enter-side-line">BASEMENT #7 · EMBANKMENT</div>
+              <div class="enter-side-line dim">sound starts automatically</div>
             </div>
           </div>
           <div class="warn">
-            <b>ВНИМАНИЕ.</b> Стробы, вспышки и громкий звук. Не входи, если тебе плохо от мигающего света.
-            Наушники сделают вечер.
+            <b>WARNING.</b> Strobes, flashes and loud sound. Do not enter if flashing light makes you unwell.
+            Headphones make the night.
           </div>
-          <div class="loading" id="loading">ЗАГРУЗКА КРЕВЕТОК <b id="loadPct">0%</b></div>
+          <div class="loading" id="loading">LOADING SHRIMP <b id="loadPct">0%</b></div>
         </div>
-        <div class="enter-foot">TOTENGARNELE © НЕ СУЩЕСТВУЕТ · ВСЁ СИНТЕЗИРОВАНО В БРАУЗЕРЕ · <span>НЕ НАСТОЯЩИЙ КЛУБ</span></div>
+        <div class="enter-foot">TOTENGARNELE © DOES NOT EXIST · EVERYTHING SYNTHESIZED IN THE BROWSER · <span>NOT A REAL CLUB</span></div>
       </div>
 
       <div class="help" id="help" aria-hidden="true">
         <div class="help-card">
           <button class="close" id="helpClose">×</button>
-          <div class="panel-kicker">КАК ЭТО РАБОТАЕТ</div>
-          <h2 class="panel-title">УПРАВЛЕНИЕ</h2>
+          <div class="panel-kicker">HOW IT WORKS</div>
+          <h2 class="panel-title">CONTROLS</h2>
           <div class="help-grid">
-            <div><kbd>Space</kbd><span>пауза / продолжить</span></div>
-            <div><kbd>←</kbd><kbd>→</kbd><span>прошлый / следующий трек</span></div>
-            <div><kbd>B</kbd><span>открыть бар</span></div>
-            <div><kbd>T</kbd><span>плейлист</span></div>
-            <div><kbd>1</kbd>…<kbd>8</kbd><span>выпить шот</span></div>
-            <div><kbd>M</kbd><span>выключить звук</span></div>
-            <div><kbd>H</kbd><span>спрятать интерфейс</span></div>
-            <div><kbd>F</kbd><span>полный экран</span></div>
+            <div><kbd>Space</kbd><span>pause / resume</span></div>
+            <div><kbd>←</kbd><kbd>→</kbd><span>previous / next track</span></div>
+            <div><kbd>B</kbd><span>open the bar</span></div>
+            <div><kbd>T</kbd><span>playlist</span></div>
+            <div><kbd>1</kbd>…<kbd>0</kbd><span>take a shot</span></div>
+            <div><kbd>M</kbd><span>mute</span></div>
+            <div><kbd>H</kbd><span>hide the UI</span></div>
+            <div><kbd>F</kbd><span>fullscreen</span></div>
           </div>
           <div class="help-note">
-            Вся музыка синтезируется на месте: 13 треков, живая аранжировка, никаких сэмплов.
-            Клик по бару в зале тоже открывает меню. Клик по диджею — следующий трек.
+            All the music is generated on the spot: 16 tracks, live arrangement, no streaming.
+            Clicking the bar in the room opens the menu too. Clicking the DJ skips to the next track.
           </div>
-          <div class="help-note dim">Эффекты бара — временные, складываются до трёх. Экран — не рекомендация.</div>
+          <div class="help-note dim">Bar effects are temporary and stack up to three. The screen is not a recommendation.</div>
         </div>
       </div>
     </div>

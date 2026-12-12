@@ -100,9 +100,6 @@ function drawTail(ctx, pal, lean, wobble) {
     ctx.ellipse(-9, 2, 14, 6.2, 0, 0, TAU);
     ctx.fillStyle = i === 1 ? pal.main : pal.dark;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(12,6,20,0.85)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();
@@ -117,9 +114,6 @@ function drawLegs(ctx, pal, lean) {
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.quadraticCurveTo(x - 6, y + 9, x - 10, y + 14);
-    ctx.strokeStyle = 'rgba(12,6,20,0.85)';
-    ctx.lineWidth = 4.6;
-    ctx.stroke();
     ctx.strokeStyle = pal.main;
     ctx.lineWidth = 2.4;
     ctx.stroke();
@@ -136,8 +130,8 @@ function drawEyes(ctx, pal, lean) {
     ctx.beginPath();
     ctx.moveTo(e.sx, e.sy);
     ctx.quadraticCurveTo((e.sx + e.ex) / 2 + 2, (e.sy + e.ey) / 2, e.ex, e.ey);
-    ctx.strokeStyle = 'rgba(12,6,20,0.85)';
-    ctx.lineWidth = 5.4;
+    ctx.strokeStyle = pal.dark;
+    ctx.lineWidth = 4.2;
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.strokeStyle = pal.main;
@@ -147,7 +141,7 @@ function drawEyes(ctx, pal, lean) {
     ellipse(ctx, e.ex, e.ey, e.r, e.r * 0.96);
     ctx.fillStyle = '#f6f1ff';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(12,6,20,0.8)';
+    ctx.strokeStyle = pal.dark;
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
@@ -189,11 +183,8 @@ function drawAntennae(ctx, pal) {
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.quadraticCurveTo(cx, cy, x1, y1);
-    ctx.strokeStyle = 'rgba(12,6,20,0.6)';
-    ctx.lineWidth = w + 1.8;
-    ctx.stroke();
     ctx.strokeStyle = pal.light;
-    ctx.lineWidth = w;
+    ctx.lineWidth = w + 0.5;
     ctx.stroke();
   }
   ctx.restore();
@@ -211,10 +202,7 @@ function armPath(ctx, pal, sx, sy, ex, ey, bend = 8) {
   ctx.beginPath();
   ctx.moveTo(sx, sy);
   ctx.quadraticCurveTo(mx + nx * bend * dir, my + ny * bend * dir, ex, ey);
-  ctx.strokeStyle = 'rgba(12,6,20,0.88)';
-  ctx.lineWidth = 8.2;
   ctx.lineCap = 'round';
-  ctx.stroke();
   ctx.strokeStyle = pal.main;
   ctx.lineWidth = 5.4;
   ctx.stroke();
@@ -235,7 +223,7 @@ function drawArm(ctx, pal, side, ex, ey) {
   ctx.lineTo(-3, 2);
   ctx.closePath();
   ctx.fillStyle = pal.light;
-  ctx.strokeStyle = 'rgba(12,6,20,0.85)';
+  ctx.strokeStyle = pal.dark;
   ctx.lineWidth = 1.6;
   ctx.fill();
   ctx.stroke();
@@ -250,7 +238,7 @@ function drawArm(ctx, pal, side, ex, ey) {
   ctx.restore();
 }
 
-function drawMouth(ctx, open) {
+function drawMouth(ctx, open, pal) {
   ctx.save();
   ctx.translate(64, 49);
   ctx.beginPath();
@@ -265,7 +253,7 @@ function drawMouth(ctx, open) {
   } else {
     ctx.moveTo(-4, 2);
     ctx.quadraticCurveTo(0, 5, 4, 2);
-    ctx.strokeStyle = 'rgba(20,6,16,0.8)';
+    ctx.strokeStyle = pal.dark;
     ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     ctx.stroke();
@@ -366,9 +354,6 @@ function renderBody(pal, pose, tex = SHRIMP_TEX) {
     ellipse(ctx, x, y, rx, ry, rot);
     ctx.fillStyle = pal.main;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(12,6,20,0.88)';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
 
     ctx.save();
     ellipse(ctx, x, y, rx, ry, rot);
@@ -392,8 +377,8 @@ function renderBody(pal, pose, tex = SHRIMP_TEX) {
   ellipse(ctx, 0, 0, 19.5, 21);
   ctx.fillStyle = pal.main;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(12,6,20,0.9)';
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = pal.dark;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(-4, -20);
@@ -413,17 +398,12 @@ function renderBody(pal, pose, tex = SHRIMP_TEX) {
   ctx.fill();
   ctx.restore();
 
-  drawMouth(ctx, p.mouth);
+  drawMouth(ctx, p.mouth, pal);
   drawEyes(ctx, pal, lean);
 
   const hands = handsFor(lean, p.arms);
   drawArm(ctx, pal, -1, hands[0][0], hands[0][1]);
   drawArm(ctx, pal, 1, hands[1][0], hands[1][1]);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.beginPath();
-  ctx.arc(78 + lean * 26, 47, 1.6, 0, TAU);
-  ctx.fill();
 
   return c;
 }

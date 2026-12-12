@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="TOTENGARNELE — neon shrimp">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="72%">
+      <stop offset="0" stop-color="#2a0a3f"/>
+      <stop offset="0.55" stop-color="#120518"/>
+      <stop offset="1" stop-color="#06030a"/>
+    </radialGradient>
+    <linearGradient id="body" x1="180" y1="180" x2="360" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff2d95"/>
+      <stop offset="0.55" stop-color="#ff4d6d"/>
+      <stop offset="1" stop-color="#9b5cff"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="198" fill="none" stroke="#ff2d95" stroke-opacity="0.16" stroke-width="3"/>
+  <circle cx="256" cy="256" r="170" fill="none" stroke="#7a5cff" stroke-opacity="0.1" stroke-width="2"/>
+
+  <!-- Neon bloom under the body; the same path repeated without the filter. -->
+  <path d="M344 208 C300 160 216 172 190 226 C164 280 200 336 256 344 C296 350 326 328 334 300"
+        fill="none" stroke="#ff2d95" stroke-width="54" stroke-linecap="round"
+        filter="url(#glow)" opacity="0.85"/>
+  <path d="M344 208 C300 160 216 172 190 226 C164 280 200 336 256 344 C296 350 326 328 334 300"
+        fill="none" stroke="url(#body)" stroke-width="52" stroke-linecap="round"/>
+
+  <!-- Shell segments. -->
+  <g stroke="#ffd1e8" stroke-opacity="0.4" stroke-width="6" stroke-linecap="round">
+    <path d="M181 249 L207 259"/>
+    <path d="M191 305 L216 295"/>
+    <path d="M227 344 L237 318"/>
+    <path d="M273 346 L279 320"/>
+  </g>
+
+  <!-- Tail fan. -->
+  <g stroke="#9b5cff" stroke-width="10" stroke-linecap="round" fill="none">
+    <path d="M334 300 L382 278"/>
+    <path d="M335 303 L388 302"/>
+    <path d="M334 308 L378 322"/>
+  </g>
+
+  <!-- Head, eye, antennae. -->
+  <circle cx="344" cy="206" r="46" fill="url(#body)"/>
+  <circle cx="344" cy="206" r="46" fill="none" stroke="#ffd1e8" stroke-opacity="0.35" stroke-width="2"/>
+  <circle cx="360" cy="196" r="10" fill="#06030a"/>
+  <circle cx="363" cy="193" r="3.5" fill="#fff0f8"/>
+  <g stroke="#ff8fc0" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.85">
+    <path d="M370 176 C412 132 456 140 486 180"/>
+    <path d="M376 196 C424 196 462 220 482 252"/>
+  </g>
+
+  <!-- Legs along the inner side of the curl. -->
+  <g stroke="#ff4d6d" stroke-width="7" stroke-linecap="round" opacity="0.8">
+    <path d="M200 264 L236 272"/>
+    <path d="M214 320 L248 310"/>
+    <path d="M258 340 L276 304"/>
+  </g>
+</svg>
