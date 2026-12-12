@@ -2286,15 +2286,6 @@ export class ClubScene {
         g.drawImage(spr, -sh * 0.45, -sh * 0.95, sh, sh);
         this.drawAccessories(g, -sh * 0.45, -sh * 0.95, sh, sh, pose, false, true, sf.color);
         g.restore();
-        // hands holding the surfer up
-        g.strokeStyle = this.rgba(SHRIMP_COLORS[sf.color].dark, 0.6);
-        g.lineWidth = 3;
-        for (let i = -2; i <= 2; i++) {
-          g.beginPath();
-          g.moveTo(x + i * sh * 0.16, y + sh * 0.12);
-          g.lineTo(x + i * sh * 0.2, y + sh * 0.34);
-          g.stroke();
-        }
       }
     }
   }
@@ -2481,17 +2472,6 @@ export class ClubScene {
       g.beginPath();
       g.ellipse(x, H * 1.02, h * 0.36, h * 0.42, 0, Math.PI, 0);
       g.fill();
-      // antennae
-      g.strokeStyle = 'rgba(0,0,0,0.8)';
-      g.lineWidth = 2;
-      g.beginPath();
-      g.moveTo(x - h * 0.1, H * 0.74);
-      g.quadraticCurveTo(x - h * 0.3, H * 0.62, x - h * 0.22, H * 0.55);
-      g.stroke();
-      g.beginPath();
-      g.moveTo(x + h * 0.1, H * 0.74);
-      g.quadraticCurveTo(x + h * 0.3, H * 0.6, x + h * 0.26, H * 0.54);
-      g.stroke();
     }
     g.restore();
 

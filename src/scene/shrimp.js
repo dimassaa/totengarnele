@@ -100,9 +100,6 @@ function drawTail(ctx, pal, lean, wobble) {
     ctx.ellipse(-9, 2, 14, 6.2, 0, 0, TAU);
     ctx.fillStyle = i === 1 ? pal.main : pal.dark;
     ctx.fill();
-    ctx.strokeStyle = pal.dark;
-    ctx.lineWidth = 2;
-    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();
@@ -117,9 +114,6 @@ function drawLegs(ctx, pal, lean) {
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.quadraticCurveTo(x - 6, y + 9, x - 10, y + 14);
-    ctx.strokeStyle = pal.dark;
-    ctx.lineWidth = 3.6;
-    ctx.stroke();
     ctx.strokeStyle = pal.main;
     ctx.lineWidth = 2.4;
     ctx.stroke();
@@ -208,10 +202,7 @@ function armPath(ctx, pal, sx, sy, ex, ey, bend = 8) {
   ctx.beginPath();
   ctx.moveTo(sx, sy);
   ctx.quadraticCurveTo(mx + nx * bend * dir, my + ny * bend * dir, ex, ey);
-  ctx.strokeStyle = pal.dark;
-  ctx.lineWidth = 8.2;
   ctx.lineCap = 'round';
-  ctx.stroke();
   ctx.strokeStyle = pal.main;
   ctx.lineWidth = 5.4;
   ctx.stroke();
@@ -363,9 +354,6 @@ function renderBody(pal, pose, tex = SHRIMP_TEX) {
     ellipse(ctx, x, y, rx, ry, rot);
     ctx.fillStyle = pal.main;
     ctx.fill();
-    ctx.strokeStyle = pal.dark;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
 
     ctx.save();
     ellipse(ctx, x, y, rx, ry, rot);
