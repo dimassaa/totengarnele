@@ -337,9 +337,13 @@ export const TRACKS = [
     hat: 'x..x..x.x..x..x.',
     clap: '....x.......x...',
     snare: '........x.......',
-    perc: '.x.x..x..x.x..x.',
+    // One extra conga off-16th on the second beat turns two single hits into a
+    // short 5-6 roll; the rest of the pattern stays untouched.
+    perc: '.x.x.xx..x.x..x.',
     percType: 'metal',
-    bass: { ...L([[0, 0], [3, 0], [6, 3], [8, 0], [11, 0], [14, 6]]), cut: 300, res: 7, drive: 2.8, gain: 0.23 },
+    // Industrial bass riff instead of a root pedal: root, fifth, root,
+    // flat seventh, flat second. The 300 Hz cut keeps it under the cluster.
+    bass: { ...L([[0, 0], [4, 4], [6, 0], [10, 6], [14, 1]]), cut: 300, res: 8, drive: 3.2, gain: 0.24 },
     acid: {
       ...L([[4, 12], [7, 0], [12, 1], [15, 0]]),
       acc: '...x...x....x...',
@@ -347,16 +351,41 @@ export const TRACKS = [
       res: 16,
       gain: 0.1,
     },
-    pad: { chords: [[0, 1, 7, 8], [0, 1, 6, 7]], cut: 500, gain: 0.16 },
-    stab: { steps: [2, 10], chords: [[0, 1, 7]], cut: 900, gain: 0.12 },
-    hook: {
-      ...L([[1, 0], [5, 7], [9, 3], [13, 8]]),
-      voice: 'pluck',
-      tone: 2000,
-      gain: 0.07,
-      dur: 0.13,
+    // Four saws make the flat-second cluster a wall, not a two-voice pad.
+    // `inDrop` puts the drone under both drops; the 12-bar break holds it.
+    pad: {
+      chords: [[0, 1, 7, 8], [0, 1, 6, 7]], voices: 4, cut: 500, gain: 0.14, inDrop: true,
     },
-    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 12], ['outro', 8]],
+    // Square wave at 700 Hz reads as a struck metal plate rather than a chord.
+    stab: {
+      steps: [2, 10], chords: [[0, 1, 7]], wave: 'square', cut: 700, dur: 0.35, gain: 0.12,
+    },
+    // Ritual bell: one low pluck per beat with a long ring, so it answers the
+    // pad cluster instead of doubling it.
+    hook: {
+      ...L([[1, 0], [5, 1], [9, 3], [13, 1]]),
+      voice: 'pluck',
+      tone: 1600,
+      gain: 0.07,
+      dur: 0.45,
+      octave: 1,
+    },
+    // drop2 adds the returning root on the last step and stretches the bell
+    // release so step 9 rings through the bar line.
+    hookB: {
+      ...L([[1, 0], [5, 1], [9, 3], [13, 1], [15, 0]]),
+      voice: 'pluck',
+      tone: 1600,
+      gain: 0.07,
+      dur: 0.7,
+      octave: 1,
+    },
+    hookIn: true,
+    // No second build: the break's own riser slams straight into drop2. The
+    // 12-bar break keeps pad and kick but deliberately has no lead.
+    brk: { pad: true, lead: false, kick: true },
+    arrange: [['intro', 12], ['build', 4], ['drop', 12], ['break', 12], ['drop2', 16], ['outro', 4]],
+    fx: { rev: 1.25, del: 1.1, riser: true, impact: true, crash: true },
   },
   {
     id: 'trance',
@@ -378,25 +407,54 @@ export const TRACKS = [
     openhat: '..x...x...x...x.',
     clap: '....x.......x...',
     perc: '..x...x...x...x.',
-    bass: { ...ROLL, cut: 700, res: 5, drive: 1.6, gain: 0.22 },
-    stab: { steps: [2, 6, 10, 14], chords: [[0, 3, 7], [0, 5, 8], [0, 3, 10], [0, 5, 7]], cut: 2600, gain: 0.14 },
-    pad: { chords: [[0, 3, 7, 10], [0, 5, 8, 12], [0, 3, 7, 10], [0, 3, 8, 10]], cut: 1400, gain: 0.19, supersaw: true },
-    lead: {
-      ...L([[0, 12], [1, 15], [2, 19], [3, 22], [4, 24], [5, 22], [6, 19], [7, 15], [8, 12], [9, 15], [10, 19], [11, 24], [12, 19], [13, 15], [14, 12], [15, 7]]),
-      tone: 2800,
-      gain: 0.07,
-      pluck: true,
+    // Rolling offbeat with a 16th pickup, not the shared ROLL: the pickup
+    // pushes into the next bar while the offbeat stays clear for the kick.
+    bass: { ...L([[2, 0], [6, 0], [10, 3], [14, 7], [15, 0]]), cut: 700, res: 5, drive: 1.6, gain: 0.22 },
+    // Two hits a bar instead of four: the pad and arp carry the harmony.
+    stab: {
+      steps: [2, 10], chords: [[0, 3, 7], [0, 5, 8], [0, 3, 10], [0, 5, 7]], cut: 2600, gain: 0.1,
     },
+    // Supersaw wall: six detuned saws per chord tone, in the drops and the
+    // 12-bar breakdown, which is where hard trance earns its lift.
+    pad: {
+      chords: [[0, 3, 7, 10], [0, 5, 8, 12], [0, 3, 7, 10], [0, 3, 8, 10]],
+      voices: 6,
+      supersaw: true,
+      inDrop: true,
+      cut: 1600,
+      gain: 0.13,
+    },
+    // The old 16th lead is now the arp layer, one octave down so it shimmers
+    // under the hook instead of doubling it. Same contour, no lead layer.
+    arp: {
+      ...L([[0, 0], [1, 3], [2, 7], [3, 10], [4, 12], [5, 10], [6, 7], [7, 3],
+        [8, 0], [9, 3], [10, 7], [11, 12], [12, 7], [13, 3], [14, 0], [15, -5]]),
+      cut: 2600, res: 9, gain: 0.055, dur: 0.08,
+    },
+    // Singable phrase with rests at 5-7 and 10-11: the pad asks over two bars,
+    // the hook answers. No `hookIn` — it only enters in drop2.
     hook: {
-      ...L([[0, 19], [2, 24], [4, 19], [6, 15], [8, 12], [10, 15], [12, 19], [14, 24]]),
-      voice: 'hoover',
-      tone: 2400,
+      ...L([[0, 11], [3, 14], [4, 12], [8, 9], [12, 7], [14, 9]]),
+      voice: 'formant',
+      tone: 2200,
       formant: 1000,
-      detune: 9,
       gain: 0.075,
-      dur: 0.16,
+      dur: 0.22,
+      octave: 2,
     },
-    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 16], ['outro', 8]],
+    // drop2 keeps the head and rewrites the tail a third up.
+    hookB: {
+      ...L([[0, 11], [3, 14], [4, 12], [8, 11], [12, 9], [14, 11]]),
+      voice: 'formant',
+      tone: 2200,
+      formant: 1000,
+      gain: 0.075,
+      dur: 0.22,
+      octave: 2,
+    },
+    brk: { pad: true, lead: false, kick: true },
+    arrange: [['intro', 16], ['build', 8], ['drop', 16], ['break', 12], ['build', 8], ['drop2', 20], ['outro', 4]],
+    fx: { rev: 1.35, del: 1.2, riser: true, impact: true, crash: true },
   },
   {
     id: 'psy',
@@ -418,31 +476,48 @@ export const TRACKS = [
     openhat: '..x...x...x...x.',
     clap: '....x.......x...',
     perc: '..x..x..x..x..x.',
-    bass: { ...L([[1, 0], [2, 0], [3, 0], [5, 0], [6, 0], [7, 0], [9, 0], [10, 0], [11, 0], [13, 0], [14, 0], [15, 7]]), cut: 460, res: 8, drive: 1.8, gain: 0.22 },
+    // The 12-note gallop is the rhythm section and the identity: keep every
+    // step, tighten the filter and drive so it reads as one rolling figure.
+    bass: {
+      ...L([[1, 0], [2, 0], [3, 0], [5, 0], [6, 0], [7, 0], [9, 0], [10, 0], [11, 0], [13, 0], [14, 0], [15, 7]]),
+      cut: 420, res: 9, drive: 2.4, gain: 0.24,
+    },
     acid: {
       ...L([[0, 0], [2, 12], [4, 3], [6, 19], [8, 0], [10, 7], [12, 12], [14, 15]]),
       acc: 'x..x..x..x..x..x',
-      cut: 1800,
-      res: 12,
-      gain: 0.12,
+      cut: 1500,
+      res: 15,
+      gain: 0.14,
     },
     stab: { steps: [4, 12], chords: [[0, 3, 7]], cut: 1600, gain: 0.08 },
-    pad: { chords: [[0, 3, 7, 10], [0, 5, 7, 10]], cut: 900, gain: 0.12 },
-    lead: {
-      ...L([[2, 12], [5, 15], [8, 19], [11, 15], [14, 12]]),
-      tone: 3000,
-      gain: 0.07,
-      pluck: true,
-    },
+    // A quiet two-voice bed, no supersaw: psy is continuous, not a wall.
+    pad: { chords: [[0, 3, 7, 10], [0, 5, 7, 10]], cut: 900, gain: 0.1 },
+    // Shaman call on the offbeats only, with the register lifted an octave so
+    // it sits above the gallop. No lead layer: gallop plus call is the whole
+    // melodic identity.
     hook: {
-      ...L([[0, 12], [3, 19], [6, 15], [10, 12], [13, 19]]),
+      ...L([[2, 8], [6, 7], [10, 8], [14, 13]]),
       voice: 'formant',
-      formant: 1250,
-      tone: 1800,
+      tone: 1500,
+      formant: 1100,
       gain: 0.07,
-      dur: 0.15,
+      dur: 0.18,
+      octave: 2,
     },
-    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 8], ['build', 8], ['drop2', 16], ['outro', 8]],
+    // drop2 doubles the first call a step higher; the rest of the cell repeats.
+    hookB: {
+      ...L([[2, 9], [6, 7], [10, 8], [14, 13]]),
+      voice: 'formant',
+      tone: 1500,
+      formant: 1100,
+      gain: 0.07,
+      dur: 0.18,
+      octave: 2,
+    },
+    hookIn: true,
+    brk: { pad: true, lead: false, kick: true },
+    arrange: [['intro', 8], ['build', 4], ['drop', 24], ['break', 4], ['build', 4], ['drop2', 24], ['outro', 4]],
+    fx: { rev: 1.15, del: 1.25, riser: true, impact: true, crash: true },
   },
   {
     id: 'electro',
@@ -457,7 +532,6 @@ export const TRACKS = [
     kit: '808',
     swing: 0.05,
     shaker: true,
-    percSample: 'claves',
     energy: 0.7,
     groove: { hatGhost: 0.08, clapGhost: 0.2, percGhost: 0.09, ride: 0, space: 1, human: 1.1 },
     kick: 'X.....x...x..x..',
@@ -466,25 +540,34 @@ export const TRACKS = [
     snare: '..x....x..x...x.',
     hat: 'x.xxx.x.x.xxx.x.',
     openhat: '..x...x...x...x.',
+    // Conga accent instead of claves: one woody hit per beat cluster against
+    // the syncopated 808 kick and the authored snare.
     perc: '.x..x..x..x..x..',
     percType: 'wood',
-    bass: { ...L([[0, 0], [3, 0], [6, 3], [10, 0], [13, 5], [14, 0]]), cut: 260, res: 9, drive: 2.2, gain: 0.26, style: 'sub' },
+    percSample: 'conga',
+    // 808 sub with a five-note phrase: root, root, fourth, root, minor sixth.
+    // The short round gate leaves the low end to the kick in the drops.
+    bass: { ...L([[0, 0], [3, 0], [6, 3], [10, 0], [13, 5]]), cut: 240, res: 8, drive: 2.2, gain: 0.24, style: 'sub' },
     stab: { steps: [2, 7, 10, 14], chords: [[0, 3, 7], [0, 3, 8], [0, 5, 7]], cut: 2000, gain: 0.13 },
-    pad: { chords: [[0, 3, 7, 10]], cut: 900, gain: 0.09 },
+    // Low filtered bed under the 808, no supersaw.
+    pad: { chords: [[0, 3, 7, 10]], cut: 700, gain: 0.1 },
     lead: {
       ...L([[0, 12], [3, 12], [6, 15], [9, 12], [12, 10], [15, 7]]),
       tone: 2400,
       gain: 0.07,
       pluck: true,
     },
-    hook: {
-      ...L([[0, 12], [2, 15], [6, 19], [10, 15], [14, 12]]),
-      voice: 'pluck',
-      tone: 2600,
-      gain: 0.075,
-      dur: 0.12,
+    // The chop is the hook: a formant vowel on the robot motif. It is in
+    // LAYERS.drop and LAYERS.drop2, so it needs no `hook` and no `hookIn`;
+    // the old pluck hook is removed rather than doubled.
+    chop: {
+      ...L([[0, 7], [2, 7], [3, 10], [6, 7], [8, 11], [10, 10], [14, 7]]),
+      formant: 800, tone: 2400, gain: 0.1, dur: 0.16,
     },
-    arrange: [['intro', 8], ['build', 8], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 12], ['outro', 8]],
+    brk: { pad: true, lead: false, kick: true },
+    // Long 12-bar mix-out: electro is a DJ tool, not a closer.
+    arrange: [['intro', 8], ['build', 4], ['drop', 16], ['break', 8], ['build', 4], ['drop2', 12], ['outro', 12]],
+    fx: { rev: 1, del: 1.35, riser: true, impact: true, crash: true },
   },
   {
     id: 'minimal',
